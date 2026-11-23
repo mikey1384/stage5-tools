@@ -406,7 +406,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "Stage5 Tools privacy",
       "data policy"
     ],
-    "intro": "This Privacy Policy explains how Stage5 Tools collects, uses, and protects information when you use the Translator app, translator.tools, or stage5.tools, including Watch. Policy revision: 14 November 2026.",
+    "intro": "This Privacy Policy explains how Stage5 Tools collects, uses, and protects information when you use the Translator app, translator.tools, or stage5.tools, including Watch. Policy revision: 23 November 2026.",
     "sections": [
       {
         "title": "Who operates Translator",
@@ -462,7 +462,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "Job details kept with credit records",
-        "body": "From Translator 1.34.0, when you run a credit-based transcription or translation, Stage5 records the source language, the target language and the full length of the video with that job's credit record. These details are linked to the same device identifier as your credit balance. They do not include titles, URLs, file names, audio, subtitle text or prompts. We use them to show an accurate price before you pay, to size the free preview, and to understand which kinds of videos the app is used for. They are kept as long as the credit records they belong to. Jobs run with your own provider keys do not create these records."
+        "body": "From Translator 1.34.0, when you run a credit-based transcription or translation, Stage5 records the source language, the target language, the full length of the video and the name of the site the video was downloaded from (for example, youtube.com) with that job's credit record. These details are linked to the same device identifier as your credit balance. The site is named only when it is a well-known video site; any other site is recorded simply as \"other\", and the address of the video is never recorded. They do not include titles, URLs, file names, audio, subtitle text or prompts. We use them to show an accurate price before you pay, to size the free preview, and to understand which kinds of videos the app is used for. They are kept as long as the credit records they belong to. Jobs run with your own provider keys do not create these records."
       },
       {
         "title": "Optional app analytics",
@@ -506,7 +506,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "Stage5 Tools 개인정보",
       "데이터 보호 정책"
     ],
-    "intro": "본 개인정보 처리방침은 Stage5 Tools가 Translator 앱, translator.tools, stage5.tools 및 Watch 이용 과정에서 정보를 수집, 이용, 보호하는 방법을 설명합니다. 정책 개정일: 2026년 11월 14일.",
+    "intro": "본 개인정보 처리방침은 Stage5 Tools가 Translator 앱, translator.tools, stage5.tools 및 Watch 이용 과정에서 정보를 수집, 이용, 보호하는 방법을 설명합니다. 정책 개정일: 2026년 11월 23일.",
     "sections": [
       {
         "title": "Translator 운영자",
@@ -562,7 +562,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "크레딧 기록과 함께 보관되는 작업 정보",
-        "body": "Translator 1.34.0부터 크레딧으로 받아쓰기나 번역을 실행하면 Stage5는 해당 작업의 크레딧 기록과 함께 원본 언어, 번역 대상 언어, 영상의 전체 길이를 기록합니다. 이 정보는 크레딧 잔액과 같은 기기 식별자에 연결됩니다. 제목, URL, 파일 이름, 오디오, 자막 텍스트, 프롬프트는 포함하지 않습니다. 결제 전에 정확한 가격을 보여 주고, 무료 미리보기 분량을 정하고, 앱이 어떤 종류의 영상에 쓰이는지 파악하는 데 사용합니다. 이 정보는 해당 크레딧 기록이 보관되는 동안 함께 보관됩니다. 직접 등록한 제공업체 키로 실행한 작업에서는 이 기록이 만들어지지 않습니다."
+        "body": "Translator 1.34.0부터 크레딧으로 받아쓰기나 번역을 실행하면 Stage5는 해당 작업의 크레딧 기록과 함께 원본 언어, 번역 대상 언어, 영상의 전체 길이, 영상을 내려받은 사이트 이름(예: youtube.com)을 기록합니다. 이 정보는 크레딧 잔액과 같은 기기 식별자에 연결됩니다. 잘 알려진 영상 사이트일 때만 사이트 이름을 기록하고, 그 밖의 사이트는 '기타'로만 기록하며, 영상 주소는 기록하지 않습니다. 제목, URL, 파일 이름, 오디오, 자막 텍스트, 프롬프트는 포함하지 않습니다. 결제 전에 정확한 가격을 보여 주고, 무료 미리보기 분량을 정하고, 앱이 어떤 종류의 영상에 쓰이는지 파악하는 데 사용합니다. 이 정보는 해당 크레딧 기록이 보관되는 동안 함께 보관됩니다. 직접 등록한 제공업체 키로 실행한 작업에서는 이 기록이 만들어지지 않습니다."
       },
       {
         "title": "선택적 앱 분석",
@@ -606,7 +606,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "privacidad Stage5 Tools",
       "política de datos"
     ],
-    "intro": "Esta Política de privacidad explica cómo Stage5 Tools recopila, usa y protege la información cuando utilizas la aplicación Translator, translator.tools o stage5.tools, incluido Watch. Revisión de la política: 14 de noviembre de 2026.",
+    "intro": "Esta Política de privacidad explica cómo Stage5 Tools recopila, usa y protege la información cuando utilizas la aplicación Translator, translator.tools o stage5.tools, incluido Watch. Revisión de la política: 23 de noviembre de 2026.",
     "sections": [
       {
         "title": "Quién opera Translator",
@@ -662,7 +662,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "Datos del trabajo que se guardan con los registros de créditos",
-        "body": "A partir de Translator 1.34.0, cuando ejecutas una transcripción o traducción con créditos, Stage5 registra el idioma de origen, el idioma de destino y la duración completa del vídeo junto con el registro de créditos de ese trabajo. Estos datos se vinculan al mismo identificador de dispositivo que tu saldo de créditos. No incluyen títulos, URL, nombres de archivo, audio, texto de subtítulos ni instrucciones. Los usamos para mostrar un precio exacto antes de que pagues, para ajustar la vista previa gratuita y para entender con qué tipos de vídeo se usa la aplicación. Se conservan mientras se conserven los registros de créditos a los que pertenecen. Los trabajos ejecutados con tus propias claves de proveedor no generan estos registros."
+        "body": "A partir de Translator 1.34.0, cuando ejecutas una transcripción o traducción con créditos, Stage5 registra el idioma de origen, el idioma de destino, la duración completa del vídeo y el nombre del sitio del que se descargó el vídeo (por ejemplo, youtube.com) junto con el registro de créditos de ese trabajo. Estos datos se vinculan al mismo identificador de dispositivo que tu saldo de créditos. El sitio solo se nombra cuando es un sitio de vídeo muy conocido; cualquier otro sitio se registra simplemente como «otro», y nunca se registra la dirección del vídeo. No incluyen títulos, URL, nombres de archivo, audio, texto de subtítulos ni instrucciones. Los usamos para mostrar un precio exacto antes de que pagues, para ajustar la vista previa gratuita y para entender con qué tipos de vídeo se usa la aplicación. Se conservan mientras se conserven los registros de créditos a los que pertenecen. Los trabajos ejecutados con tus propias claves de proveedor no generan estos registros."
       },
       {
         "title": "Análisis opcionales de la aplicación",
@@ -706,7 +706,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "Stage5 Tools プライバシー",
       "データポリシー"
     ],
-    "intro": "本プライバシーポリシーは、Translator アプリ、translator.tools、stage5.tools（Watch を含む）の利用時に Stage5 Tools が情報をどのように収集、利用、保護するかを説明するものです。 方針改定日：2026年11月14日。",
+    "intro": "本プライバシーポリシーは、Translator アプリ、translator.tools、stage5.tools（Watch を含む）の利用時に Stage5 Tools が情報をどのように収集、利用、保護するかを説明するものです。 方針改定日：2026年11月23日。",
     "sections": [
       {
         "title": "Translatorの運営者",
@@ -762,7 +762,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "クレジット記録とともに保存されるジョブ情報",
-        "body": "Translator 1.34.0 以降、クレジットを使って文字起こしまたは翻訳を実行すると、Stage5 はそのジョブのクレジット記録とともに、元の言語、翻訳先の言語、動画全体の長さを記録します。これらの情報は、クレジット残高と同じデバイス識別子に関連付けられます。タイトル、URL、ファイル名、音声、字幕テキスト、プロンプトは含まれません。お支払い前に正確な料金を表示するため、無料プレビューの長さを決めるため、およびアプリがどのような動画に使われているかを把握するために使用します。これらの情報は、対応するクレジット記録が保存されている間、保存されます。ご自身のプロバイダーキーで実行したジョブでは、この記録は作成されません。"
+        "body": "Translator 1.34.0 以降、クレジットを使って文字起こしまたは翻訳を実行すると、Stage5 はそのジョブのクレジット記録とともに、元の言語、翻訳先の言語、動画全体の長さ、動画のダウンロード元サイトの名前（例：youtube.com）を記録します。これらの情報は、クレジット残高と同じデバイス識別子に関連付けられます。サイト名を記録するのは広く知られた動画サイトの場合のみで、それ以外のサイトは「その他」とだけ記録し、動画のアドレスは記録しません。タイトル、URL、ファイル名、音声、字幕テキスト、プロンプトは含まれません。お支払い前に正確な料金を表示するため、無料プレビューの長さを決めるため、およびアプリがどのような動画に使われているかを把握するために使用します。これらの情報は、対応するクレジット記録が保存されている間、保存されます。ご自身のプロバイダーキーで実行したジョブでは、この記録は作成されません。"
       },
       {
         "title": "任意のアプリ分析",
@@ -806,7 +806,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "Stage5 Tools 隐私",
       "数据政策"
     ],
-    "intro": "本隐私政策说明了当你使用 Translator 应用、translator.tools 或 stage5.tools（包括 Watch）时，Stage5 Tools 如何收集、使用和保护相关信息。 政策修订日期：2026年11月14日。",
+    "intro": "本隐私政策说明了当你使用 Translator 应用、translator.tools 或 stage5.tools（包括 Watch）时，Stage5 Tools 如何收集、使用和保护相关信息。 政策修订日期：2026年11月23日。",
     "sections": [
       {
         "title": "Translator 的运营方",
@@ -862,7 +862,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "与额度记录一同保存的任务信息",
-        "body": "自 Translator 1.34.0 起，当你使用额度进行转录或翻译时，Stage5 会在该任务的额度记录中一并记录源语言、目标语言和视频的完整时长。这些信息与你的额度余额关联到同一个设备标识符。其中不包含标题、网址、文件名、音频、字幕文本或提示词。我们用这些信息在你付款前显示准确的价格、确定免费预览的长度，并了解应用被用于哪些类型的视频。这些信息的保存期限与其所属的额度记录相同。使用你自己的服务商密钥运行的任务不会产生这些记录。"
+        "body": "自 Translator 1.34.0 起，当你使用额度进行转录或翻译时，Stage5 会在该任务的额度记录中一并记录源语言、目标语言、视频的完整时长以及视频下载来源网站的名称（例如 youtube.com）。这些信息与你的额度余额关联到同一个设备标识符。只有知名视频网站才会记录其名称；其他网站仅记录为“其他”，并且绝不记录视频的地址。其中不包含标题、网址、文件名、音频、字幕文本或提示词。我们用这些信息在你付款前显示准确的价格、确定免费预览的长度，并了解应用被用于哪些类型的视频。这些信息的保存期限与其所属的额度记录相同。使用你自己的服务商密钥运行的任务不会产生这些记录。"
       },
       {
         "title": "可选应用分析",
@@ -906,7 +906,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "confidentialité Stage5 Tools",
       "politique de données"
     ],
-    "intro": "Cette politique de confidentialité explique comment Stage5 Tools collecte, utilise et protège les informations lorsque vous utilisez l’application Translator, translator.tools ou stage5.tools, y compris Watch. Révision de la politique : 14 novembre 2026.",
+    "intro": "Cette politique de confidentialité explique comment Stage5 Tools collecte, utilise et protège les informations lorsque vous utilisez l’application Translator, translator.tools ou stage5.tools, y compris Watch. Révision de la politique : 23 novembre 2026.",
     "sections": [
       {
         "title": "Qui exploite Translator",
@@ -962,7 +962,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "Détails des tâches conservés avec les relevés de crédits",
-        "body": "À partir de Translator 1.34.0, lorsque vous lancez une transcription ou une traduction payée en crédits, Stage5 enregistre la langue source, la langue cible et la durée totale de la vidéo avec le relevé de crédits de cette tâche. Ces détails sont liés au même identifiant d'appareil que votre solde de crédits. Ils ne contiennent ni titres, ni URL, ni noms de fichiers, ni audio, ni texte de sous-titres, ni instructions. Nous les utilisons pour afficher un prix exact avant le paiement, pour ajuster l'aperçu gratuit et pour comprendre avec quels types de vidéos l'application est utilisée. Ils sont conservés aussi longtemps que les relevés de crédits auxquels ils se rattachent. Les tâches exécutées avec vos propres clés de fournisseur ne créent pas ces enregistrements."
+        "body": "À partir de Translator 1.34.0, lorsque vous lancez une transcription ou une traduction payée en crédits, Stage5 enregistre la langue source, la langue cible, la durée totale de la vidéo et le nom du site depuis lequel la vidéo a été téléchargée (par exemple, youtube.com) avec le relevé de crédits de cette tâche. Ces détails sont liés au même identifiant d'appareil que votre solde de crédits. Le site n'est nommé que s'il s'agit d'un site vidéo très connu ; tout autre site est simplement enregistré comme « autre », et l'adresse de la vidéo n'est jamais enregistrée. Ils ne contiennent ni titres, ni URL, ni noms de fichiers, ni audio, ni texte de sous-titres, ni instructions. Nous les utilisons pour afficher un prix exact avant le paiement, pour ajuster l'aperçu gratuit et pour comprendre avec quels types de vidéos l'application est utilisée. Ils sont conservés aussi longtemps que les relevés de crédits auxquels ils se rattachent. Les tâches exécutées avec vos propres clés de fournisseur ne créent pas ces enregistrements."
       },
       {
         "title": "Analyse facultative de l’application",
@@ -1006,7 +1006,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "Stage5 Tools Datenschutz",
       "Datenrichtlinie"
     ],
-    "intro": "Diese Datenschutzerklärung erläutert, wie Stage5 Tools Informationen erfasst, nutzt und schützt, wenn du die Translator-App, translator.tools oder stage5.tools einschließlich Watch verwendest. Fassung der Richtlinie: 14. November 2026.",
+    "intro": "Diese Datenschutzerklärung erläutert, wie Stage5 Tools Informationen erfasst, nutzt und schützt, wenn du die Translator-App, translator.tools oder stage5.tools einschließlich Watch verwendest. Fassung der Richtlinie: 23. November 2026.",
     "sections": [
       {
         "title": "Wer Translator betreibt",
@@ -1062,7 +1062,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "Auftragsdetails, die mit Guthabeneinträgen gespeichert werden",
-        "body": "Ab Translator 1.34.0 speichert Stage5 bei jeder Transkription oder Übersetzung, die du mit Guthaben ausführst, die Ausgangssprache, die Zielsprache und die Gesamtlänge des Videos zusammen mit dem Guthabeneintrag dieses Auftrags. Diese Angaben sind mit derselben Gerätekennung verknüpft wie dein Guthaben. Sie enthalten keine Titel, URLs, Dateinamen, Audiodaten, Untertiteltexte oder Prompts. Wir nutzen sie, um vor der Zahlung einen genauen Preis anzuzeigen, die kostenlose Vorschau zu bemessen und zu verstehen, für welche Arten von Videos die App genutzt wird. Sie werden so lange aufbewahrt wie die Guthabeneinträge, zu denen sie gehören. Aufträge, die mit deinen eigenen Anbieter-Schlüsseln laufen, erzeugen diese Einträge nicht."
+        "body": "Ab Translator 1.34.0 speichert Stage5 bei jeder Transkription oder Übersetzung, die du mit Guthaben ausführst, die Ausgangssprache, die Zielsprache, die Gesamtlänge des Videos und den Namen der Website, von der das Video heruntergeladen wurde (zum Beispiel youtube.com), zusammen mit dem Guthabeneintrag dieses Auftrags. Diese Angaben sind mit derselben Gerätekennung verknüpft wie dein Guthaben. Die Website wird nur dann namentlich gespeichert, wenn sie eine bekannte Videoseite ist; jede andere Website wird lediglich als „andere“ gespeichert, und die Adresse des Videos wird nie gespeichert. Sie enthalten keine Titel, URLs, Dateinamen, Audiodaten, Untertiteltexte oder Prompts. Wir nutzen sie, um vor der Zahlung einen genauen Preis anzuzeigen, die kostenlose Vorschau zu bemessen und zu verstehen, für welche Arten von Videos die App genutzt wird. Sie werden so lange aufbewahrt wie die Guthabeneinträge, zu denen sie gehören. Aufträge, die mit deinen eigenen Anbieter-Schlüsseln laufen, erzeugen diese Einträge nicht."
       },
       {
         "title": "Optionale App-Analyse",
@@ -1106,7 +1106,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "privacidade Stage5 Tools",
       "política de dados"
     ],
-    "intro": "Esta Política de privacidade explica como a Stage5 Tools coleta, usa e protege informações quando você utiliza o aplicativo Translator, translator.tools ou stage5.tools, incluindo o Watch. Revisão da política: 14 de novembro de 2026.",
+    "intro": "Esta Política de privacidade explica como a Stage5 Tools coleta, usa e protege informações quando você utiliza o aplicativo Translator, translator.tools ou stage5.tools, incluindo o Watch. Revisão da política: 23 de novembro de 2026.",
     "sections": [
       {
         "title": "Quem opera o Translator",
@@ -1162,7 +1162,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "Detalhes do trabalho guardados com os registros de créditos",
-        "body": "A partir do Translator 1.34.0, quando você executa uma transcrição ou tradução com créditos, a Stage5 registra o idioma de origem, o idioma de destino e a duração total do vídeo junto com o registro de créditos desse trabalho. Esses detalhes ficam vinculados ao mesmo identificador de dispositivo do seu saldo de créditos. Eles não incluem títulos, URLs, nomes de arquivo, áudio, texto de legendas nem prompts. Usamos esses dados para mostrar um preço exato antes do pagamento, para definir o tamanho da prévia gratuita e para entender com que tipos de vídeo o aplicativo é usado. Eles são mantidos enquanto os registros de créditos a que pertencem forem mantidos. Trabalhos executados com suas próprias chaves de provedor não geram esses registros."
+        "body": "A partir do Translator 1.34.0, quando você executa uma transcrição ou tradução com créditos, a Stage5 registra o idioma de origem, o idioma de destino, a duração total do vídeo e o nome do site de onde o vídeo foi baixado (por exemplo, youtube.com) junto com o registro de créditos desse trabalho. Esses detalhes ficam vinculados ao mesmo identificador de dispositivo do seu saldo de créditos. O site só é nomeado quando é um site de vídeo muito conhecido; qualquer outro site é registrado apenas como “outro”, e o endereço do vídeo nunca é registrado. Eles não incluem títulos, URLs, nomes de arquivo, áudio, texto de legendas nem prompts. Usamos esses dados para mostrar um preço exato antes do pagamento, para definir o tamanho da prévia gratuita e para entender com que tipos de vídeo o aplicativo é usado. Eles são mantidos enquanto os registros de créditos a que pertencem forem mantidos. Trabalhos executados com suas próprias chaves de provedor não geram esses registros."
       },
       {
         "title": "Análise opcional do aplicativo",
@@ -1206,7 +1206,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       "quyền riêng tư Stage5 Tools",
       "chính sách dữ liệu"
     ],
-    "intro": "Chính sách quyền riêng tư này giải thích cách Stage5 Tools thu thập, sử dụng và bảo vệ thông tin khi bạn dùng ứng dụng Translator, translator.tools hoặc stage5.tools, bao gồm Watch. Ngày sửa đổi chính sách: 14 tháng 11 năm 2026.",
+    "intro": "Chính sách quyền riêng tư này giải thích cách Stage5 Tools thu thập, sử dụng và bảo vệ thông tin khi bạn dùng ứng dụng Translator, translator.tools hoặc stage5.tools, bao gồm Watch. Ngày sửa đổi chính sách: 23 tháng 11 năm 2026.",
     "sections": [
       {
         "title": "Đơn vị vận hành Translator",
@@ -1262,7 +1262,7 @@ export const privacyContent: Partial<Record<Locale, LegalPageContent>> = {
       },
       {
         "title": "Thông tin tác vụ được lưu cùng bản ghi tín dụng",
-        "body": "Từ Translator 1.34.0, khi bạn chạy phiên âm hoặc dịch bằng tín dụng, Stage5 ghi lại ngôn ngữ gốc, ngôn ngữ đích và toàn bộ thời lượng video cùng với bản ghi tín dụng của tác vụ đó. Các thông tin này được liên kết với cùng mã định danh thiết bị như số dư tín dụng của bạn. Chúng không bao gồm tiêu đề, URL, tên tệp, âm thanh, văn bản phụ đề hay câu lệnh. Chúng tôi dùng các thông tin này để hiển thị giá chính xác trước khi bạn thanh toán, để xác định độ dài bản xem trước miễn phí và để hiểu ứng dụng được dùng cho những loại video nào. Chúng được lưu giữ trong cùng thời gian với các bản ghi tín dụng tương ứng. Các tác vụ chạy bằng khóa nhà cung cấp của riêng bạn không tạo ra các bản ghi này."
+        "body": "Từ Translator 1.34.0, khi bạn chạy phiên âm hoặc dịch bằng tín dụng, Stage5 ghi lại ngôn ngữ gốc, ngôn ngữ đích, toàn bộ thời lượng video và tên trang web nơi video được tải xuống (ví dụ: youtube.com) cùng với bản ghi tín dụng của tác vụ đó. Các thông tin này được liên kết với cùng mã định danh thiết bị như số dư tín dụng của bạn. Trang web chỉ được ghi tên khi đó là một trang video phổ biến; mọi trang khác chỉ được ghi là “khác”, và địa chỉ của video không bao giờ được ghi lại. Chúng không bao gồm tiêu đề, URL, tên tệp, âm thanh, văn bản phụ đề hay câu lệnh. Chúng tôi dùng các thông tin này để hiển thị giá chính xác trước khi bạn thanh toán, để xác định độ dài bản xem trước miễn phí và để hiểu ứng dụng được dùng cho những loại video nào. Chúng được lưu giữ trong cùng thời gian với các bản ghi tín dụng tương ứng. Các tác vụ chạy bằng khóa nhà cung cấp của riêng bạn không tạo ra các bản ghi này."
       },
       {
         "title": "Phân tích ứng dụng tùy chọn",
