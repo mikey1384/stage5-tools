@@ -20,9 +20,9 @@ const HOMEBREW_INSTALL_COMMAND =
 
 const MAC_LAUNCHER = "/Applications/Translator.app/Contents/Resources/translator-mcp";
 
-const title = "Subtitle videos with Claude or Codex | Translator MCP";
+const title = "Subtitle videos with Claude, Codex, or Gemini | Translator MCP";
 const description =
-  "Connect Translator to the Claude or Codex subscription you already have. Your agent downloads the video, pulls its captions, translates them itself and exports SRT or a subtitled video. No Stage5 credits for videos that have captions.";
+  "Connect Translator to the Claude, Codex, Gemini CLI, or Antigravity subscription you already have. Your agent downloads the video, pulls its captions, translates them itself and exports SRT or a subtitled video. No Stage5 credits for videos that have captions.";
 
 export const metadata: Metadata = {
   title,
@@ -30,6 +30,8 @@ export const metadata: Metadata = {
   keywords: [
     "Claude subtitle translation",
     "Codex MCP video",
+    "Gemini CLI MCP video",
+    "Antigravity MCP translator",
     "MCP video translator",
     "translate YouTube subtitles with Claude",
     "AI agent subtitle editor",
@@ -71,7 +73,7 @@ export const metadata: Metadata = {
 const structuredData = {
   "@context": "https://schema.org",
   "@type": "TechArticle",
-  headline: "Subtitle videos with the Claude or Codex subscription you already have",
+  headline: "Subtitle videos with the Claude, Codex, or Gemini subscription you already have",
   description,
   url: "https://translator.tools/agents",
   about: {
@@ -93,12 +95,26 @@ const clients = [
   {
     name: "Claude Code",
     how: "Run once in a terminal:",
-    snippet: `claude mcp add translator -- ${MAC_LAUNCHER}`,
+    snippet: `claude mcp add --scope user translator -- ${MAC_LAUNCHER}`,
   },
   {
     name: "Codex",
     how: "Run once in a terminal:",
     snippet: `codex mcp add translator -- ${MAC_LAUNCHER}`,
+  },
+  {
+    name: "Gemini CLI",
+    how: "Run once in a terminal:",
+    snippet: `gemini mcp add -s user translator ${MAC_LAUNCHER}`,
+  },
+  {
+    name: "Antigravity",
+    how: "Add to ~/.gemini/config/mcp_config.json (or click Connect Antigravity in Settings → Agent Control), then reload:",
+    snippet: `{
+  "mcpServers": {
+    "translator": { "command": "${MAC_LAUNCHER}" }
+  }
+}`,
   },
   {
     name: "Claude Desktop",
@@ -189,7 +205,7 @@ export default function AgentsPage() {
           <div className="mt-14 grid gap-12 xl:grid-cols-[1.12fr_0.88fr] xl:items-end">
             <div>
               <div className="font-mono text-xs uppercase tracking-[0.28em] text-[#ff75ac]">
-                Translator for Claude and Codex
+                Translator for Claude, Codex, and Gemini
               </div>
               <h1 className="mt-7 max-w-6xl font-[var(--font-montserrat)] text-[clamp(3.5rem,8vw,8rem)] font-bold leading-[0.9] tracking-[-0.06em]">
                 Subtitle videos with the AI you already pay for.
@@ -198,11 +214,12 @@ export default function AgentsPage() {
 
             <div className="border-l border-white/20 pl-6 xl:pl-8">
               <p className="max-w-xl text-lg leading-8 text-white/68 md:text-xl">
-                Connect the Translator desktop app to Claude or Codex. Your agent
-                downloads the video, pulls its captions, translates them itself
-                and exports SRT or a subtitled video. For videos that have
-                captions, that costs no Stage5 credits: the translating is done
-                by the subscription you already have.
+                Connect the Translator desktop app to Claude, Codex, Gemini CLI,
+                or Antigravity. Your agent downloads the video, pulls its
+                captions, translates them itself and exports SRT or a subtitled
+                video. For videos that have captions, that costs no Stage5
+                credits: the translating is done by the subscription you already
+                have.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <Link

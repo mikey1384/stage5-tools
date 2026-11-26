@@ -81,8 +81,10 @@
     "setup": [
       "Install Translator and keep it open while the agent works",
       "Settings → Agent Control → Allow agent control (takes effect immediately) and allow a folder for saved files",
-      "Claude Code: claude mcp add translator -- /Applications/Translator.app/Contents/Resources/translator-mcp",
+      "Claude Code: claude mcp add --scope user translator -- /Applications/Translator.app/Contents/Resources/translator-mcp",
       "Codex: codex mcp add translator -- /Applications/Translator.app/Contents/Resources/translator-mcp",
+      "Gemini CLI: gemini mcp add -s user translator /Applications/Translator.app/Contents/Resources/translator-mcp",
+      "Antigravity: add {\"mcpServers\":{\"translator\":{\"command\":\"/Applications/Translator.app/Contents/Resources/translator-mcp\"}}} to ~/.gemini/config/mcp_config.json and reload",
       "Claude Desktop: add {\"mcpServers\":{\"translator\":{\"command\":\"/Applications/Translator.app/Contents/Resources/translator-mcp\"}}} to claude_desktop_config.json and restart Claude",
       "Windows: use the launcher path shown in Settings → Agent Control (ends in resources\\translator-mcp.cmd)"
     ],
@@ -116,7 +118,7 @@
     ],
     "requires_app_running": true,
     "free_workflow": {
-      "summary": "Subtitle a video with the user's own Claude or Codex subscription and no Stage5 credits when the video has captions.",
+      "summary": "Subtitle a video with the user's own Claude, Codex, or Gemini subscription and no Stage5 credits when the video has captions.",
       "steps": [
         "probe_source",
         "plan_job (transcription_method creator_captions or youtube_auto_captions, translation_provider agent)",
