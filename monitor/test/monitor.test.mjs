@@ -2511,6 +2511,82 @@ test("replay wall-clock budget caps replay timeout and skips replays when exhaus
   assert.equal(sent, 1);
 });
 
+test("empty or whitespace RUN_REPLAY_DEADLINE_MS and TLS_CERT_CACHE_MAX_AGE_MS fall back to defaults instead of 0", async () => {
+  const tlsCheck = BASELINE_CONFIG.tlsChecks.find((item) => item.host === "www.stage5.tools");
+
+  for (const blankValue of ["", "   "]) {
+    const stateStore = createMemoryStateStore();
+    await stateStore.putJson("tls:cert:v1:www.stage5.tools", {
+      fetchedAt: new Date(fixedNow.getTime() - 2 * 60 * 60 * 1000).toISOString(),
+      certificate: { ...websiteObservation("www.stage5.tools", 80), source: "live-https-probe" },
+    });
+
+    const replayTimeouts = [];
+    const report = await runMonitor({
+      baseline: {
+        httpsChecks: [{ name: "echo-healthz", url: "https://api.echo.stage5.tools/healthz" }],
+        tlsChecks: [tlsCheck],
+        dnsChecks: [],
+      },
+      env: {
+        ...buildEnv(),
+        RUN_REPLAY_DEADLINE_MS: blankValue,
+        TLS_CERT_CACHE_MAX_AGE_MS: blankValue,
+      },
+      now: fixedNow,
+      emitAlerts: false,
+      persistState: false,
+      clients: {
+        stateStore,
+        fetch: async (url) => {
+          if (String(url).includes("/healthz/tls/probe")) {
+            throw new Error("Certificate endpoint timeout");
+          }
+          throw new Error("timeout");
+        },
+        probeEchoTransport: async ({ url, timeoutMs }) => {
+          replayTimeouts.push(timeoutMs);
+          if (String(url).includes("/healthz/tls/probe")) {
+            return { pass: false, phase: "tls_handshake", error: "timeout" };
+          }
+          return { pass: true, statusCode: 200 };
+        },
+      },
+    });
+
+    assert.equal(replayTimeouts.length, 2);
+    assert.ok(replayTimeouts.every((timeoutMs) => timeoutMs === 8000));
+    assert.equal(report.status, "pass");
+    assert.equal(report.failedChecks, 0);
+    assert.equal(report.degradedChecks.length, 2);
+    const degradedTls = report.degradedChecks.find((check) => check.category === "tls");
+    assert.equal(degradedTls.source, "cached");
+    assert.equal(degradedTls.daysRemaining, 80);
+  }
+
+  // Explicit "0" still disables TLS cache fallback.
+  const disabledCacheStore = createMemoryStateStore();
+  await disabledCacheStore.putJson("tls:cert:v1:www.stage5.tools", {
+    fetchedAt: new Date(fixedNow.getTime() - 2 * 60 * 60 * 1000).toISOString(),
+    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "live-https-probe" },
+  });
+  const disabledCacheReport = await runMonitor({
+    baseline: { httpsChecks: [], tlsChecks: [tlsCheck], dnsChecks: [] },
+    env: { ...buildEnv(), TLS_CERT_CACHE_MAX_AGE_MS: "0" },
+    now: fixedNow,
+    emitAlerts: false,
+    persistState: false,
+    clients: {
+      stateStore: disabledCacheStore,
+      fetch: async () => { throw new Error("Certificate endpoint timeout"); },
+      probeEchoTransport: async () => ({ pass: false, phase: "tls_handshake", error: "timeout" }),
+    },
+  });
+  assert.equal(disabledCacheReport.status, "alert");
+  assert.equal(disabledCacheReport.failedChecks, 1);
+  assert.equal(disabledCacheReport.degradedChecks.length, 0);
+});
+
 test("buildPlainAlertText reports degraded-check counts when status is pass", () => {
   const cleanText = buildPlainAlertText({
     monitor: "stage5-tools-dns-tls-monitor",

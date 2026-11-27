@@ -2475,6 +2475,9 @@ function parsePositiveInt(input, fallback) {
 }
 
 function parseNonNegativeInt(input, fallback) {
+  if (input === undefined || input === null || String(input).trim() === "") {
+    return fallback;
+  }
   const parsed = Number(input);
   if (!Number.isFinite(parsed) || parsed < 0) {
     return fallback;
