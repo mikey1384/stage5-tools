@@ -3,7 +3,13 @@ import test from "node:test";
 import { EventEmitter } from "node:events";
 
 import { BASELINE_CONFIG } from "../config/baseline.config.js";
-import { defaultGetCertificate, defaultSendEmail, runMonitor, probeEchoTransport } from "../src/monitor-core.js";
+import {
+  buildPlainAlertText,
+  defaultGetCertificate,
+  defaultSendEmail,
+  runMonitor,
+  probeEchoTransport,
+} from "../src/monitor-core.js";
 
 const fixedNow = new Date("2026-02-28T00:00:00.000Z");
 
@@ -1495,7 +1501,7 @@ test("TLS probe timeout passes when fresh-socket replay returns a healthy certif
   assert.equal(cached.certificate.source, "live-https-probe");
 });
 
-test("TLS probe timeout + failed replay marks transport-degraded only with fresh healthy cache", async () => {
+test("TLS probe timeout + failed replay marks transport-degraded only with fresh healthy live-probe cache", async () => {
   const check = BASELINE_CONFIG.tlsChecks.find((item) => item.host === "www.stage5.tools");
   const env = {
     ...buildEnv(),
@@ -1503,11 +1509,11 @@ test("TLS probe timeout + failed replay marks transport-degraded only with fresh
     TLS_CERT_STALE_CACHE_MAX_AGE_MS: String(14 * 24 * 60 * 60 * 1000),
   };
 
-  // Fresh cache outside 21-day warning window -> transport-degraded, no alert.
+  // Fresh live-https-probe cache (< 6 h) outside 21-day warning window -> transport-degraded, no alert.
   const freshStore = createMemoryStateStore();
   await freshStore.putJson("tls:cert:v1:www.stage5.tools", {
     fetchedAt: new Date(fixedNow.getTime() - 2 * 60 * 60 * 1000).toISOString(),
-    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "crtsh" },
+    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "live-https-probe" },
   });
   let sent = 0;
   const degraded = await runMonitor({
@@ -1533,11 +1539,34 @@ test("TLS probe timeout + failed replay marks transport-degraded only with fresh
   assert.equal(degraded.alertPolicy.nextState.consecutiveTransportDegraded, 1);
   assert.equal(sent, 0);
 
-  // Cache older than TLS_CERT_STALE_CACHE_MAX_AGE_MS -> fails and alerts.
+  // Non-live crtsh cache even within 6 h -> rejected; fails and alerts.
+  const crtshStore = createMemoryStateStore();
+  await crtshStore.putJson("tls:cert:v1:www.stage5.tools", {
+    fetchedAt: new Date(fixedNow.getTime() - 2 * 60 * 60 * 1000).toISOString(),
+    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "crtsh" },
+  });
+  const crtshAlert = await runMonitor({
+    baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
+    env,
+    now: fixedNow,
+    clients: {
+      stateStore: crtshStore,
+      fetch: async () => { throw new Error("Certificate endpoint timeout"); },
+      probeEchoTransport: async () => ({ pass: false, phase: "tls_handshake", error: "timeout" }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(crtshAlert.status, "alert");
+  assert.equal(crtshAlert.failedChecks, 1);
+  assert.equal(crtshAlert.degradedChecks.length, 0);
+  assert.equal(sent, 1);
+
+  // Cache age between 6 h and 14 d (7 h old) -> rejected despite TLS_CERT_STALE_CACHE_MAX_AGE_MS; fails and alerts.
   const staleStore = createMemoryStateStore();
   await staleStore.putJson("tls:cert:v1:www.stage5.tools", {
-    fetchedAt: new Date(fixedNow.getTime() - 15 * 24 * 60 * 60 * 1000).toISOString(),
-    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "crtsh" },
+    fetchedAt: new Date(fixedNow.getTime() - 7 * 60 * 60 * 1000).toISOString(),
+    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "live-https-probe" },
   });
   const staleAlert = await runMonitor({
     baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
@@ -1554,7 +1583,7 @@ test("TLS probe timeout + failed replay marks transport-degraded only with fresh
   assert.equal(staleAlert.status, "alert");
   assert.equal(staleAlert.failedChecks, 1);
   assert.equal(staleAlert.degradedChecks.length, 0);
-  assert.equal(sent, 1);
+  assert.equal(sent, 2);
 
   // Fresh cache expiring inside the 21-day warning window -> fails and alerts.
   const expiringStore = createMemoryStateStore();
@@ -1578,7 +1607,7 @@ test("TLS probe timeout + failed replay marks transport-degraded only with fresh
   assert.equal(expiringAlert.failedChecks, 1);
   assert.equal(expiringAlert.degradedChecks.length, 0);
   assert.match(expiringAlert.failures[0].reasons.join(" "), /expires in 10 days/);
-  assert.equal(sent, 2);
+  assert.equal(sent, 3);
 });
 
 test("TLS probe timeout replay still alerts on real certificate problems even when cache is fresh", async () => {
@@ -1621,13 +1650,17 @@ test("TLS probe timeout replay still alerts on real certificate problems even wh
   }
 });
 
-test("15 consecutive transport-degraded runs open a monitor-path incident with one KV write per run", async () => {
+test("15 consecutive transport-degraded runs open a monitor-path incident with one KV write per degraded run", async () => {
   const baseStore = createMemoryStateStore();
-  let kvPutCount = 0;
+  await baseStore.putJson("tls:cert:v1:www.stage5.tools", {
+    fetchedAt: new Date(fixedNow.getTime() - 30 * 60 * 1000).toISOString(),
+    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "live-https-probe" },
+  });
+  const writtenKeys = [];
   const stateStore = {
     getJson: (key) => baseStore.getJson(key),
     async putJson(key, value) {
-      kvPutCount += 1;
+      writtenKeys.push(key);
       return baseStore.putJson(key, value);
     },
   };
@@ -1635,16 +1668,27 @@ test("15 consecutive transport-degraded runs open a monitor-path incident with o
     ...buildEnv(),
     ALERT_OPEN_AFTER_CONSECUTIVE_FAILURES: "2",
   };
+  const tlsCheck = BASELINE_CONFIG.tlsChecks.find((item) => item.host === "www.stage5.tools");
   const baseline = {
     httpsChecks: [{ name: "echo-healthz", url: "https://api.echo.stage5.tools/healthz" }],
-    tlsChecks: [],
+    tlsChecks: [tlsCheck],
     dnsChecks: [],
   };
   const sentEmails = [];
   const degradedClients = {
     stateStore,
-    fetch: async () => { throw new Error("timeout"); },
-    probeEchoTransport: async () => ({ pass: true, statusCode: 200, headersMs: 420 }),
+    fetch: async (url) => {
+      if (String(url).includes("/healthz/tls/probe")) {
+        throw new Error("Certificate endpoint timeout");
+      }
+      throw new Error("timeout");
+    },
+    probeEchoTransport: async ({ url }) => {
+      if (String(url).includes("/healthz/tls/probe")) {
+        return { pass: false, phase: "tls_handshake", error: "timeout" };
+      }
+      return { pass: true, statusCode: 200, headersMs: 420 };
+    },
     sendEmail: async ({ env: mailEnv, payload, timeoutMs }) =>
       defaultSendEmail({
         env: mailEnv,
@@ -1663,7 +1707,7 @@ test("15 consecutive transport-degraded runs open a monitor-path incident with o
   };
 
   for (let run = 1; run <= 14; run += 1) {
-    const putsBefore = kvPutCount;
+    const writesBefore = writtenKeys.length;
     const report = await runMonitor({
       env,
       baseline,
@@ -1672,16 +1716,16 @@ test("15 consecutive transport-degraded runs open a monitor-path incident with o
     });
     assert.equal(report.status, "pass");
     assert.equal(report.failedChecks, 0);
-    assert.equal(report.degradedChecks.length, 1);
+    assert.equal(report.degradedChecks.length, 2);
     assert.equal(report.alertPolicy.shouldNotify, false);
     assert.equal(report.alertPolicy.nextState.consecutiveFailures, 0);
     assert.equal(report.alertPolicy.nextState.consecutiveTransportDegraded, run);
-    assert.equal(kvPutCount - putsBefore, 1);
+    assert.deepEqual(writtenKeys.slice(writesBefore), ["monitor:state:v1"]);
   }
   assert.equal(sentEmails.length, 0);
 
   // Run 15: persistence guard opens the incident immediately.
-  const putsBefore15 = kvPutCount;
+  const writesBefore15 = writtenKeys.length;
   const run15 = await runMonitor({
     env,
     baseline,
@@ -1690,13 +1734,14 @@ test("15 consecutive transport-degraded runs open a monitor-path incident with o
   });
   assert.equal(run15.status, "alert");
   assert.equal(run15.failedChecks, 0);
-  assert.equal(run15.degradedChecks.length, 1);
+  assert.equal(run15.degradedChecks.length, 2);
   assert.equal(run15.alertPolicy.shouldNotify, true);
   assert.equal(run15.alertPolicy.reason, "transport-degraded-incident-opened");
   assert.equal(run15.alertPolicy.nextState.incidentOpened, true);
+  assert.equal(run15.alertPolicy.nextState.incidentKind, "transport-degraded");
   assert.equal(run15.alertPolicy.nextState.consecutiveFailures, 0);
   assert.equal(run15.alertPolicy.nextState.consecutiveTransportDegraded, 15);
-  assert.equal(kvPutCount - putsBefore15, 1);
+  assert.deepEqual(writtenKeys.slice(writesBefore15), ["monitor:state:v1"]);
   assert.equal(sentEmails.length, 1);
   assert.match(
     sentEmails[0].subject,
@@ -1719,15 +1764,24 @@ test("15 consecutive transport-degraded runs open a monitor-path incident with o
   assert.equal(run16.alertPolicy.shouldNotify, false);
   assert.equal(sentEmails.length, 1);
 
-  // Run 17: healthy check recovers and resets the counter.
+  // Run 17: healthy check recovers, updates TLS cache once, and resets the counter.
+  const writesBefore17 = writtenKeys.length;
+  const run17Now = new Date(fixedNow.getTime() + 16 * 60_000);
   const run17 = await runMonitor({
     env,
     baseline,
     clients: {
       ...degradedClients,
-      fetch: async () => new Response("ok", { status: 200 }),
+      fetch: async (url) => {
+        if (String(url).includes("/healthz/tls/probe")) {
+          return Response.json(
+            websiteObservation("www.stage5.tools", 80, { observedAt: run17Now.toISOString() })
+          );
+        }
+        return new Response("ok", { status: 200 });
+      },
     },
-    now: new Date(fixedNow.getTime() + 16 * 60_000),
+    now: run17Now,
   });
   assert.equal(run17.status, "pass");
   assert.equal(run17.alertPolicy.reason, "incident-recovered");
@@ -1735,4 +1789,753 @@ test("15 consecutive transport-degraded runs open a monitor-path incident with o
   assert.equal(run17.alertPolicy.nextState.incidentOpened, false);
   assert.equal(run17.alertPolicy.nextState.consecutiveTransportDegraded, 0);
   assert.equal(sentEmails.length, 2);
+  assert.deepEqual(
+    writtenKeys.slice(writesBefore17).sort(),
+    ["monitor:state:v1", "tls:cert:v1:www.stage5.tools"]
+  );
+});
+
+test("non-timeout Echo HTTP 500 and 3xx replay responses never downgrade to transport-degraded", async () => {
+  // 1. Primary HTTP 500 + passing 200 replay still fails and alerts.
+  let sent500 = 0;
+  const report500 = await runMonitor({
+    baseline: {
+      httpsChecks: [
+        {
+          name: "echo-healthz",
+          url: "https://api.echo.stage5.tools/healthz",
+          expectedStatusMin: 200,
+          expectedStatusMax: 399,
+        },
+      ],
+      tlsChecks: [],
+      dnsChecks: [],
+    },
+    env: buildEnv(),
+    now: fixedNow,
+    persistState: false,
+    clients: {
+      fetch: async () => new Response("server error", { status: 500 }),
+      probeEchoTransport: (opts) => {
+        const socket = diagnosticSocket();
+        socket.write = () => {
+          queueMicrotask(() =>
+            socket.emit("data", Buffer.from("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+          );
+        };
+        return probeEchoTransport({
+          ...opts,
+          connect() {
+            queueMicrotask(() => {
+              socket.emit("connect");
+              socket.emit("secureConnect");
+            });
+            return socket;
+          },
+        });
+      },
+      sendEmail: async () => { sent500++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(report500.status, "alert");
+  assert.equal(report500.failedChecks, 1);
+  assert.equal(report500.degradedChecks.length, 0);
+  assert.equal(report500.transportDiagnostics[0].pass, true);
+  assert.equal(report500.transportDiagnostics[0].statusCode, 200);
+  assert.equal(sent500, 1);
+
+  // 2. Primary timeout + 302 replay on echo-healthz (which does not follow redirects) still fails and alerts.
+  let sent302 = 0;
+  const report302 = await runMonitor({
+    baseline: {
+      httpsChecks: [
+        {
+          name: "echo-healthz",
+          url: "https://api.echo.stage5.tools/healthz",
+          expectedStatusMin: 200,
+          expectedStatusMax: 399,
+        },
+      ],
+      tlsChecks: [],
+      dnsChecks: [],
+    },
+    env: buildEnv(),
+    now: fixedNow,
+    persistState: false,
+    clients: {
+      fetch: async () => { throw new Error("timeout"); },
+      probeEchoTransport: (opts) => {
+        const socket = diagnosticSocket();
+        socket.write = () => {
+          queueMicrotask(() =>
+            socket.emit(
+              "data",
+              Buffer.from("HTTP/1.1 302 Found\r\nLocation: https://dead.example/\r\nContent-Length: 0\r\n\r\n")
+            )
+          );
+        };
+        return probeEchoTransport({
+          ...opts,
+          connect() {
+            queueMicrotask(() => {
+              socket.emit("connect");
+              socket.emit("secureConnect");
+            });
+            return socket;
+          },
+        });
+      },
+      sendEmail: async () => { sent302++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(report302.status, "alert");
+  assert.equal(report302.failedChecks, 1);
+  assert.equal(report302.degradedChecks.length, 0);
+  assert.equal(report302.transportDiagnostics[0].statusCode, 302);
+  assert.equal(sent302, 1);
+});
+
+test("real outage escalates immediately during an open transport-degraded incident", async () => {
+  const store = createMemoryStateStore({
+    status: "alert",
+    updatedAt: fixedNow.toISOString(),
+    lastAlertAt: fixedNow.toISOString(),
+    lastIncidentOpenedAt: fixedNow.toISOString(),
+    lastIncidentRecoveredAt: null,
+    lastReminderAt: null,
+    consecutiveFailures: 0,
+    consecutiveTransportDegraded: 15,
+    incidentOpened: true,
+    incidentKind: "transport-degraded",
+    lastPolicyReason: "transport-degraded-incident-opened",
+  });
+  const env = {
+    ...buildEnv(),
+    ALERT_OPEN_AFTER_CONSECUTIVE_FAILURES: "2",
+  };
+  const baseline = {
+    httpsChecks: [{ name: "stage5-root", url: "https://stage5.tools" }],
+    tlsChecks: [],
+    dnsChecks: [],
+  };
+  const sentEmails = [];
+  const makeClients = ({ failEmail = false, failHttp = true } = {}) => ({
+    stateStore: store,
+    fetch: async () => new Response(failHttp ? "down" : "ok", { status: failHttp ? 500 : 200 }),
+    sendEmail: async ({ payload }) => {
+      if (failEmail) throw new Error("email failed");
+      sentEmails.push({ subject: payload.subject, text: payload.text, reason: payload.alertPolicy.reason });
+      return { mocked: true };
+    },
+    sendWebhook: async () => {
+      if (failEmail) throw new Error("webhook failed");
+      return { mocked: true };
+    },
+  });
+
+  // Run 16: first real failure (< threshold 2) keeps incident open, preserves consecutiveTransportDegraded=15.
+  const run16 = await runMonitor({
+    env,
+    baseline,
+    clients: makeClients({ failHttp: true }),
+    now: new Date(fixedNow.getTime() + 60_000),
+  });
+  assert.equal(run16.status, "alert");
+  assert.equal(run16.alertPolicy.reason, "incident-ongoing-suppressed");
+  assert.equal(run16.alertPolicy.shouldNotify, false);
+  assert.equal(run16.alertPolicy.nextState.consecutiveFailures, 1);
+  assert.equal(run16.alertPolicy.nextState.consecutiveTransportDegraded, 15);
+  assert.equal(run16.alertPolicy.nextState.incidentKind, "transport-degraded");
+  assert.equal(sentEmails.length, 0);
+
+  // Run 17: second real failure hits threshold -> escalates immediately; if delivery fails, retries next run.
+  const run17FailedDelivery = await runMonitor({
+    env,
+    baseline,
+    clients: makeClients({ failHttp: true, failEmail: true }),
+    now: new Date(fixedNow.getTime() + 120_000),
+  });
+  assert.equal(run17FailedDelivery.status, "alert");
+  assert.equal(run17FailedDelivery.alertPolicy.reason, "incident-escalated");
+  assert.equal(run17FailedDelivery.alertPolicy.shouldNotify, true);
+  assert.equal(run17FailedDelivery.alertPolicy.nextState.incidentKind, "transport-degraded");
+
+  // Run 18: escalation delivery succeeds -> updates incidentKind to "failure" and uses non-degraded subject.
+  const run18 = await runMonitor({
+    env,
+    baseline,
+    clients: makeClients({ failHttp: true, failEmail: false }),
+    now: new Date(fixedNow.getTime() + 180_000),
+  });
+  assert.equal(run18.status, "alert");
+  assert.equal(run18.alertPolicy.reason, "incident-escalated");
+  assert.equal(run18.alertPolicy.shouldNotify, true);
+  assert.equal(run18.alertPolicy.nextState.incidentKind, "failure");
+  assert.equal(sentEmails.length, 1);
+  assert.doesNotMatch(sentEmails[0].subject, /fresh connections work/);
+  assert.match(sentEmails[0].subject, /incident-escalated/);
+
+  // Run 19: subsequent real failure is suppressed because incidentKind is now "failure".
+  const run19 = await runMonitor({
+    env,
+    baseline,
+    clients: makeClients({ failHttp: true }),
+    now: new Date(fixedNow.getTime() + 240_000),
+  });
+  assert.equal(run19.status, "alert");
+  assert.equal(run19.alertPolicy.reason, "incident-ongoing-suppressed");
+  assert.equal(run19.alertPolicy.shouldNotify, false);
+  assert.equal(sentEmails.length, 1);
+});
+
+test("transport-degraded run never closes an open real failure or degraded incident", async () => {
+  const baseline = {
+    httpsChecks: [{ name: "echo-healthz", url: "https://api.echo.stage5.tools/healthz" }],
+    tlsChecks: [],
+    dnsChecks: [],
+  };
+
+  // Scenario 1: open real failure incident -> degraded run keeps incident open, only clean pass recovers.
+  const failureStore = createMemoryStateStore({
+    status: "alert",
+    updatedAt: fixedNow.toISOString(),
+    lastAlertAt: fixedNow.toISOString(),
+    lastIncidentOpenedAt: fixedNow.toISOString(),
+    lastIncidentRecoveredAt: null,
+    lastReminderAt: null,
+    consecutiveFailures: 2,
+    consecutiveTransportDegraded: 0,
+    incidentOpened: true,
+    incidentKind: "failure",
+    lastPolicyReason: "incident-opened",
+  });
+  const sent = [];
+  const degradedDuringFailure = await runMonitor({
+    env: buildEnv(),
+    baseline,
+    now: new Date(fixedNow.getTime() + 60_000),
+    clients: {
+      stateStore: failureStore,
+      fetch: async () => { throw new Error("timeout"); },
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async ({ payload }) => { sent.push(payload); return { mocked: true }; },
+      sendWebhook: async () => ({ mocked: true }),
+    },
+  });
+  assert.equal(degradedDuringFailure.status, "alert");
+  assert.equal(degradedDuringFailure.alertPolicy.reason, "incident-ongoing-suppressed");
+  assert.equal(degradedDuringFailure.alertPolicy.shouldNotify, false);
+  assert.equal(degradedDuringFailure.alertPolicy.nextState.incidentOpened, true);
+  assert.equal(degradedDuringFailure.alertPolicy.nextState.incidentKind, "failure");
+  assert.equal(degradedDuringFailure.alertPolicy.nextState.consecutiveTransportDegraded, 1);
+  assert.equal(sent.length, 0);
+
+  // Reminder after interval still fires with non-PASS alert text while degraded.
+  const reminderDuringDegraded = await runMonitor({
+    env: buildEnv(),
+    baseline,
+    now: new Date(fixedNow.getTime() + 3_700_000),
+    clients: {
+      stateStore: failureStore,
+      fetch: async () => { throw new Error("timeout"); },
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async ({ payload }) => { sent.push(payload); return { mocked: true }; },
+      sendWebhook: async () => ({ mocked: true }),
+    },
+  });
+  assert.equal(reminderDuringDegraded.status, "alert");
+  assert.equal(reminderDuringDegraded.alertPolicy.reason, "incident-reminder");
+  assert.equal(reminderDuringDegraded.alertPolicy.shouldNotify, true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /transport-degraded/);
+
+  // Clean pass finally closes the incident.
+  const cleanRecovery = await runMonitor({
+    env: buildEnv(),
+    baseline,
+    now: new Date(fixedNow.getTime() + 3_760_000),
+    clients: {
+      stateStore: failureStore,
+      fetch: async () => new Response("ok", { status: 200 }),
+      sendEmail: async ({ payload }) => { sent.push(payload); return { mocked: true }; },
+      sendWebhook: async () => ({ mocked: true }),
+    },
+  });
+  assert.equal(cleanRecovery.status, "pass");
+  assert.equal(cleanRecovery.alertPolicy.reason, "incident-recovered");
+  assert.equal(cleanRecovery.alertPolicy.nextState.incidentOpened, false);
+  assert.equal(cleanRecovery.alertPolicy.nextState.consecutiveFailures, 0);
+  assert.equal(cleanRecovery.alertPolicy.nextState.consecutiveTransportDegraded, 0);
+  assert.equal(sent.length, 2);
+
+  // Scenario 2: open transport-degraded incident -> 1 real failure -> degraded run does not falsely close.
+  const degradedStore = createMemoryStateStore({
+    status: "alert",
+    updatedAt: fixedNow.toISOString(),
+    lastAlertAt: fixedNow.toISOString(),
+    lastIncidentOpenedAt: fixedNow.toISOString(),
+    lastIncidentRecoveredAt: null,
+    lastReminderAt: null,
+    consecutiveFailures: 0,
+    consecutiveTransportDegraded: 15,
+    incidentOpened: true,
+    incidentKind: "transport-degraded",
+    lastPolicyReason: "transport-degraded-incident-opened",
+  });
+  const envDebounce = { ...buildEnv(), ALERT_OPEN_AFTER_CONSECUTIVE_FAILURES: "2" };
+  let recoverySent = 0;
+  const oneRealFail = await runMonitor({
+    env: envDebounce,
+    baseline,
+    now: new Date(fixedNow.getTime() + 60_000),
+    clients: {
+      stateStore: degradedStore,
+      fetch: async () => new Response("error", { status: 500 }),
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async () => { recoverySent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(oneRealFail.alertPolicy.nextState.consecutiveTransportDegraded, 15);
+  const backToDegraded = await runMonitor({
+    env: envDebounce,
+    baseline,
+    now: new Date(fixedNow.getTime() + 120_000),
+    clients: {
+      stateStore: degradedStore,
+      fetch: async () => { throw new Error("timeout"); },
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async () => { recoverySent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(backToDegraded.status, "alert");
+  assert.equal(backToDegraded.alertPolicy.reason, "incident-ongoing-suppressed");
+  assert.equal(backToDegraded.alertPolicy.nextState.incidentOpened, true);
+  assert.equal(backToDegraded.alertPolicy.nextState.consecutiveTransportDegraded, 16);
+  assert.equal(recoverySent, 0);
+});
+
+test("alternating real-failure and transport-degraded runs with threshold 2 still open an incident", async () => {
+  const store = createMemoryStateStore();
+  const env = { ...buildEnv(), ALERT_OPEN_AFTER_CONSECUTIVE_FAILURES: "2" };
+  const baseline = {
+    httpsChecks: [{ name: "echo-healthz", url: "https://api.echo.stage5.tools/healthz" }],
+    tlsChecks: [],
+    dnsChecks: [],
+  };
+  let sent = 0;
+
+  // Run 1: real failure (HTTP 500) -> consecutiveFailures = 1, pending.
+  const run1 = await runMonitor({
+    env,
+    baseline,
+    now: fixedNow,
+    clients: {
+      stateStore: store,
+      fetch: async () => new Response("err", { status: 500 }),
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(run1.status, "alert");
+  assert.equal(run1.alertPolicy.reason, "incident-opening-pending");
+  assert.equal(run1.alertPolicy.nextState.consecutiveFailures, 1);
+  assert.equal(sent, 0);
+
+  // Run 2: transport-degraded -> carries consecutiveFailures = 1 forward, consecutiveTransportDegraded = 1.
+  const run2 = await runMonitor({
+    env,
+    baseline,
+    now: new Date(fixedNow.getTime() + 60_000),
+    clients: {
+      stateStore: store,
+      fetch: async () => { throw new Error("timeout"); },
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(run2.status, "pass");
+  assert.equal(run2.alertPolicy.shouldNotify, false);
+  assert.equal(run2.alertPolicy.nextState.consecutiveFailures, 1);
+  assert.equal(run2.alertPolicy.nextState.consecutiveTransportDegraded, 1);
+  assert.equal(sent, 0);
+
+  // Run 3: real failure again -> consecutiveFailures reaches 2 and opens the incident!
+  const run3 = await runMonitor({
+    env,
+    baseline,
+    now: new Date(fixedNow.getTime() + 120_000),
+    clients: {
+      stateStore: store,
+      fetch: async () => new Response("err", { status: 500 }),
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(run3.status, "alert");
+  assert.equal(run3.alertPolicy.reason, "incident-opened");
+  assert.equal(run3.alertPolicy.shouldNotify, true);
+  assert.equal(run3.alertPolicy.nextState.incidentOpened, true);
+  assert.equal(run3.alertPolicy.nextState.consecutiveFailures, 2);
+  assert.equal(sent, 1);
+});
+
+test("TLS probe replay HTTP 503 or TLS cert error alerts even with fresh live-probe cache", async () => {
+  const check = BASELINE_CONFIG.tlsChecks.find((item) => item.host === "www.stage5.tools");
+  const cases = [
+    [
+      "HTTP 503 on replay",
+      (socket) => {
+        socket.write = () => {
+          queueMicrotask(() =>
+            socket.emit("data", Buffer.from("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"))
+          );
+        };
+        queueMicrotask(() => {
+          socket.emit("connect");
+          socket.emit("secureConnect");
+        });
+      },
+    ],
+    [
+      "TLS cert error on replay",
+      (socket) => {
+        queueMicrotask(() => {
+          socket.emit("connect");
+          socket.emit("error", new Error("certificate has expired"));
+        });
+      },
+    ],
+  ];
+
+  for (const [, driveSocket] of cases) {
+    const stateStore = createMemoryStateStore();
+    await stateStore.putJson("tls:cert:v1:www.stage5.tools", {
+      fetchedAt: new Date(fixedNow.getTime() - 30 * 60 * 1000).toISOString(),
+      certificate: { ...websiteObservation("www.stage5.tools", 80), source: "live-https-probe" },
+    });
+    let sent = 0;
+    const report = await runMonitor({
+      baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
+      env: buildEnv(),
+      now: fixedNow,
+      clients: {
+        stateStore,
+        fetch: async () => { throw new Error("Certificate endpoint timeout"); },
+        probeEchoTransport: (opts) => {
+          const socket = diagnosticSocket();
+          return probeEchoTransport({
+            ...opts,
+            connect() {
+              driveSocket(socket);
+              return socket;
+            },
+          });
+        },
+        sendEmail: async () => { sent++; },
+        sendWebhook: async () => {},
+      },
+    });
+    assert.equal(report.status, "alert");
+    assert.equal(report.failedChecks, 1);
+    assert.equal(report.degradedChecks.length, 0);
+    assert.equal(sent, 1);
+  }
+});
+
+test("wrong-CN or wrong-issuer cert is not cached on run 1 and fails cache validation on run 2 timeout", async () => {
+  const check = BASELINE_CONFIG.tlsChecks.find((item) => item.host === "www.stage5.tools");
+  const stateStore = createMemoryStateStore();
+  let sent = 0;
+
+  // Run 1: live probe returns a rogue CN cert with 80 days left -> alerts and must NOT cache it.
+  const run1 = await runMonitor({
+    baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
+    env: buildEnv(),
+    now: fixedNow,
+    clients: {
+      stateStore,
+      fetch: async () =>
+        Response.json(websiteObservation("www.stage5.tools", 80, { commonName: "wrong.example" })),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(run1.status, "alert");
+  assert.match(run1.failures[0].reasons.join(" "), /Certificate CN changed/);
+  assert.equal(await stateStore.getJson("tls:cert:v1:www.stage5.tools"), null);
+  assert.equal(sent, 1);
+
+  // Run 2: probe + replay time out -> cache is empty so incident stays alert (no false recovery).
+  const run2 = await runMonitor({
+    baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
+    env: buildEnv(),
+    now: new Date(fixedNow.getTime() + 60_000),
+    clients: {
+      stateStore,
+      fetch: async () => { throw new Error("Certificate endpoint timeout"); },
+      probeEchoTransport: async () => ({ pass: false, phase: "tls_handshake", error: "timeout" }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(run2.status, "alert");
+  assert.equal(run2.failedChecks, 1);
+  assert.equal(run2.degradedChecks.length, 0);
+
+  // Defense in depth: even if a bad-CN or bad-issuer cert is already in KV, cache fallback rejects it.
+  for (const [mutation, expectedPattern] of [
+    [{ commonName: "wrong.example" }, /Cached certificate CN changed/],
+    [{ issuer: "Unrecognized CA" }, /Cached certificate issuer changed/],
+  ]) {
+    const poisonedStore = createMemoryStateStore();
+    await poisonedStore.putJson("tls:cert:v1:www.stage5.tools", {
+      fetchedAt: new Date(fixedNow.getTime() - 10 * 60 * 1000).toISOString(),
+      certificate: {
+        ...websiteObservation("www.stage5.tools", 80, mutation),
+        source: "live-https-probe",
+      },
+    });
+    const report = await runMonitor({
+      baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
+      env: buildEnv(),
+      now: fixedNow,
+      clients: {
+        stateStore: poisonedStore,
+        fetch: async () => { throw new Error("Certificate endpoint timeout"); },
+        probeEchoTransport: async () => ({ pass: false, phase: "tls_handshake", error: "timeout" }),
+        sendEmail: async () => {},
+        sendWebhook: async () => {},
+      },
+    });
+    assert.equal(report.status, "alert");
+    assert.equal(report.failedChecks, 1);
+    assert.equal(report.degradedChecks.length, 0);
+    assert.match(report.failures[0].reasons.join(" "), expectedPattern);
+  }
+});
+
+test("legacy monitor:state:v1 without incidentKind or consecutiveTransportDegraded stays open on degraded runs", async () => {
+  const legacyStore = createMemoryStateStore({
+    status: "alert",
+    updatedAt: fixedNow.toISOString(),
+    lastAlertAt: fixedNow.toISOString(),
+    lastIncidentOpenedAt: fixedNow.toISOString(),
+    lastIncidentRecoveredAt: null,
+    lastReminderAt: null,
+    consecutiveFailures: 2,
+    incidentOpened: true,
+    lastPolicyReason: "incident-opened",
+  });
+  const baseline = {
+    httpsChecks: [{ name: "echo-healthz", url: "https://api.echo.stage5.tools/healthz" }],
+    tlsChecks: [],
+    dnsChecks: [],
+  };
+  let sent = 0;
+
+  // Degraded run must keep the legacy incident open as "failure" without sending recovery.
+  const degradedRun = await runMonitor({
+    env: buildEnv(),
+    baseline,
+    now: new Date(fixedNow.getTime() + 60_000),
+    clients: {
+      stateStore: legacyStore,
+      fetch: async () => { throw new Error("timeout"); },
+      probeEchoTransport: async () => ({ pass: true, statusCode: 200 }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(degradedRun.status, "alert");
+  assert.equal(degradedRun.alertPolicy.reason, "incident-ongoing-suppressed");
+  assert.equal(degradedRun.alertPolicy.nextState.incidentOpened, true);
+  assert.equal(degradedRun.alertPolicy.nextState.incidentKind, "failure");
+  assert.equal(degradedRun.alertPolicy.nextState.consecutiveTransportDegraded, 1);
+  assert.equal(sent, 0);
+
+  // Subsequent real failure stays suppressed (does not spuriously escalate an already-failure incident).
+  const realFailRun = await runMonitor({
+    env: buildEnv(),
+    baseline,
+    now: new Date(fixedNow.getTime() + 120_000),
+    clients: {
+      stateStore: legacyStore,
+      fetch: async () => new Response("down", { status: 500 }),
+      probeEchoTransport: async () => ({ pass: false, statusCode: 500 }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(realFailRun.status, "alert");
+  assert.equal(realFailRun.alertPolicy.reason, "incident-ongoing-suppressed");
+  assert.equal(sent, 0);
+
+  // Clean pass recovers the legacy incident.
+  const recoveredRun = await runMonitor({
+    env: buildEnv(),
+    baseline,
+    now: new Date(fixedNow.getTime() + 180_000),
+    clients: {
+      stateStore: legacyStore,
+      fetch: async () => new Response("ok", { status: 200 }),
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(recoveredRun.status, "pass");
+  assert.equal(recoveredRun.alertPolicy.reason, "incident-recovered");
+  assert.equal(recoveredRun.alertPolicy.nextState.incidentOpened, false);
+  assert.equal(recoveredRun.alertPolicy.nextState.incidentKind, null);
+  assert.equal(sent, 1);
+});
+
+test("persistState: false skips all KV writes including TLS certificate cache on primary and replay", async () => {
+  const check = BASELINE_CONFIG.tlsChecks.find((item) => item.host === "www.stage5.tools");
+  const baseStore = createMemoryStateStore();
+  let kvWrites = 0;
+  const stateStore = {
+    getJson: (key) => baseStore.getJson(key),
+    async putJson(key, value) {
+      kvWrites += 1;
+      return baseStore.putJson(key, value);
+    },
+  };
+
+  // Primary live TLS probe pass with persistState: false -> 0 KV writes.
+  const primaryPass = await runMonitor({
+    baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
+    env: buildEnv(),
+    now: fixedNow,
+    emitAlerts: false,
+    persistState: false,
+    clients: {
+      stateStore,
+      fetch: async () => Response.json(websiteObservation("www.stage5.tools", 80)),
+    },
+  });
+  assert.equal(primaryPass.status, "pass");
+  assert.equal(kvWrites, 0);
+
+  // TLS probe timeout + passing replay with persistState: false -> 0 KV writes.
+  const replayPass = await runMonitor({
+    baseline: { httpsChecks: [], tlsChecks: [check], dnsChecks: [] },
+    env: buildEnv(),
+    now: fixedNow,
+    emitAlerts: false,
+    persistState: false,
+    clients: {
+      stateStore,
+      fetch: async () => { throw new Error("Certificate endpoint timeout"); },
+      probeEchoTransport: async () => ({
+        pass: true,
+        statusCode: 200,
+        body: JSON.stringify(websiteObservation("www.stage5.tools", 80)),
+      }),
+    },
+  });
+  assert.equal(replayPass.status, "pass");
+  assert.equal(kvWrites, 0);
+});
+
+test("replay wall-clock budget caps replay timeout and skips replays when exhausted", async () => {
+  const tlsCheck = BASELINE_CONFIG.tlsChecks.find((item) => item.host === "www.stage5.tools");
+  const stateStore = createMemoryStateStore();
+  await stateStore.putJson("tls:cert:v1:www.stage5.tools", {
+    fetchedAt: new Date(fixedNow.getTime() - 10 * 60 * 1000).toISOString(),
+    certificate: { ...websiteObservation("www.stage5.tools", 80), source: "live-https-probe" },
+  });
+
+  // 1. Tight budget caps replay timeout below 8000 ms.
+  let observedTimeoutMs = null;
+  await runMonitor({
+    baseline: {
+      httpsChecks: [{ name: "echo-healthz", url: "https://api.echo.stage5.tools/healthz" }],
+      tlsChecks: [],
+      dnsChecks: [],
+    },
+    env: { ...buildEnv(), RUN_REPLAY_DEADLINE_MS: "2500" },
+    now: fixedNow,
+    emitAlerts: false,
+    persistState: false,
+    clients: {
+      fetch: async () => { throw new Error("timeout"); },
+      probeEchoTransport: async ({ timeoutMs }) => {
+        observedTimeoutMs = timeoutMs;
+        return { pass: true, statusCode: 200 };
+      },
+    },
+  });
+  assert.ok(observedTimeoutMs !== null && observedTimeoutMs <= 2500 && observedTimeoutMs >= 1000);
+
+  // 2. Exhausted budget skips replays for both Echo HTTPS and TLS checks and alerts without cache fallback.
+  let replayCalls = 0;
+  let sent = 0;
+  const skippedReport = await runMonitor({
+    baseline: {
+      httpsChecks: [{ name: "echo-healthz", url: "https://api.echo.stage5.tools/healthz" }],
+      tlsChecks: [tlsCheck],
+      dnsChecks: [],
+    },
+    env: { ...buildEnv(), RUN_REPLAY_DEADLINE_MS: "0" },
+    now: fixedNow,
+    persistState: false,
+    clients: {
+      stateStore,
+      fetch: async (url) => {
+        if (String(url).includes("/healthz/tls/probe")) {
+          throw new Error("Certificate endpoint timeout");
+        }
+        throw new Error("timeout");
+      },
+      probeEchoTransport: async () => {
+        replayCalls += 1;
+        return { pass: true, statusCode: 200 };
+      },
+      sendEmail: async () => { sent++; },
+      sendWebhook: async () => {},
+    },
+  });
+  assert.equal(replayCalls, 0);
+  assert.equal(skippedReport.status, "alert");
+  assert.equal(skippedReport.failedChecks, 2);
+  assert.equal(skippedReport.degradedChecks.length, 0);
+  assert.equal(skippedReport.transportDiagnostics.length, 2);
+  assert.equal(skippedReport.transportDiagnostics.every((d) => d.skipped === true), true);
+  assert.equal(sent, 1);
+});
+
+test("buildPlainAlertText reports degraded-check counts when status is pass", () => {
+  const cleanText = buildPlainAlertText({
+    monitor: "stage5-tools-dns-tls-monitor",
+    status: "pass",
+    totalChecks: 9,
+    failedChecks: 0,
+    failures: [],
+    degradedChecks: [],
+    generatedAt: fixedNow.toISOString(),
+    alertPolicy: { reason: "incident-recovered" },
+  });
+  assert.equal(
+    cleanText,
+    `[stage5-tools-dns-tls-monitor] PASS - 9 checks succeeded at ${fixedNow.toISOString()}. policy=incident-recovered`
+  );
+
+  const degradedText = buildPlainAlertText({
+    monitor: "stage5-tools-dns-tls-monitor",
+    status: "pass",
+    totalChecks: 9,
+    failedChecks: 0,
+    failures: [],
+    degradedChecks: [{ category: "https", target: "https://api.echo.stage5.tools/healthz", status: "transport-degraded" }],
+    generatedAt: fixedNow.toISOString(),
+    alertPolicy: { reason: "pass-heartbeat" },
+  });
+  assert.match(degradedText, /PASS \(degraded\) - 8\/9 checks succeeded, 1 transport-degraded/);
 });
