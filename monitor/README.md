@@ -28,11 +28,15 @@ metadata on resumed API TLS sessions: a read-only production reproduction return
 200 on each full handshake and 503 on each resumed `/healthz/tls` request. The
 existing own-connection endpoint remains available for connection diagnostics.
 
-All three checks keep the 21-day expiry threshold and CN/issuer checks. Probe
-failures, redirects, stale data and invalid metadata fail the check; CT records or
-KV snapshots never substitute for those authoritative endpoints. Deploy and verify
-the API probe before deploying this monitor configuration. A healthy scheduled
-run then closes the existing expiry incident through the normal recovery policy.
+All three checks keep the 21-day expiry threshold and CN/issuer checks.
+Non-timeout probe failures, redirects, stale data and invalid metadata fail the
+check. On a probe/endpoint timeout, the monitor replays the probe GET once on a
+fresh 8-second TLS socket and evaluates any valid observation returned; only if
+that replay also fails may a cached certificate observation within
+`TLS_CERT_STALE_CACHE_MAX_AGE_MS` whose expiry is outside the warning window
+mark the check `transport-degraded` rather than failed. Deploy and verify the
+API probe before deploying this monitor configuration. A healthy scheduled run
+then closes the existing expiry incident through the normal recovery policy.
 
 ## From-scratch setup
 
@@ -209,8 +213,32 @@ a `still-open` line.
 After an Echo HTTPS failure, each failed request is replayed once on a brand-new
 eight-second TLS socket with the same method, headers and body, tagged
 `<run>:<check>:replay`. Its TCP-connect, TLS-handshake and response-header
-timing are recorded, and certificate validation stays on. The replay never
-changes the failed verdict or suppresses an alert.
+timing are recorded, and certificate validation stays on.
+
+On 2026-11-27, Twinkle API `[monitor-probe]` logs showed slow TLS handshakes
+(37–85 s with `serverLoopBlockedMs: 0`) on the Cloudflare Worker -> AWS path
+while fresh-socket replays of the same requests passed in ~1 s. Because real
+Echo users do not go through Cloudflare Workers, a transient Worker-to-AWS path
+stall is not a user-facing outage:
+
+- **Echo HTTPS checks**: when a failed Echo request's fresh-socket replay passes,
+  the check is classified as `transport-degraded` instead of failed. It remains
+  visible in `degradedChecks` and keeps `echoFailureEvidence` capture, but does
+  not set `status: "alert"` or increment `consecutiveFailures`. If the replay
+  fails (or no replay is possible), the check fails and alerts as before.
+- **TLS certificate checks**: when a `/healthz/tls/probe` check fails with a
+  probe/endpoint timeout, the monitor replays `GET https://api.echo.stage5.tools/healthz/tls/probe?host=<host>`
+  once on a fresh 8-second TLS socket. If it returns a valid certificate
+  observation, that observation is used for the verdict (real expiry, CN, issuer,
+  or wrong-host/invalid metadata problems still fail). If the replay also fails,
+  a cached certificate observation within `TLS_CERT_STALE_CACHE_MAX_AGE_MS`
+  whose expiry is outside the warning window marks the check
+  `transport-degraded` rather than failed; otherwise the check fails as before.
+- **Persistence guard**: if `transport-degraded` results continue for 15
+  consecutive runs (15 minutes at the 1-minute cron, tracked via
+  `consecutiveTransportDegraded` in `monitor:state:v1` with no extra KV writes),
+  an incident opens anyway with the subject
+  `monitor cannot reach api.echo quickly from Cloudflare; fresh connections work`.
 
 Reading a failure (the probe id is in `echoFailureEvidence.checks[].probeId`):
 - no API line for the original, replay passed: the request never reached the

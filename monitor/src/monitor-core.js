@@ -22,6 +22,12 @@ const TLS_CERT_CACHE_DEFAULT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const TLS_CERT_CACHE_ENTRY_TTL_SECONDS = 14 * 24 * 60 * 60;
 const TLS_CERT_STALE_CACHE_DEFAULT_MAX_AGE_MS = TLS_CERT_CACHE_ENTRY_TTL_SECONDS * 1000;
 const MAX_CONCURRENT_CHECKS = 5;
+const TRANSPORT_DEGRADED_STATUS = "transport-degraded";
+const TRANSPORT_DEGRADED_OPEN_AFTER_DEFAULT = 15;
+const TRANSPORT_DEGRADED_SUBJECT_DETAIL =
+  "monitor cannot reach api.echo quickly from Cloudflare; fresh connections work";
+const TRUSTED_TLS_PROBE_ENDPOINT = "https://api.echo.stage5.tools/healthz/tls/probe";
+const TRUSTED_TLS_PROBE_HOSTS = ["stage5.tools", "www.stage5.tools", "api.echo.stage5.tools"];
 
 export async function runMonitor({
   env = {},
@@ -45,6 +51,10 @@ export async function runMonitor({
   const certTimeoutMs = Number(env.CERT_TIMEOUT_MS || timeoutMs);
   const reminderIntervalMs = Number(env.ALERT_REMINDER_INTERVAL_MS || 3600000);
   const openAfterConsecutiveFailures = parsePositiveInt(env.ALERT_OPEN_AFTER_CONSECUTIVE_FAILURES, 1);
+  const openAfterConsecutiveTransportDegraded = parsePositiveInt(
+    env.ALERT_OPEN_AFTER_CONSECUTIVE_TRANSPORT_DEGRADED,
+    TRANSPORT_DEGRADED_OPEN_AFTER_DEFAULT
+  );
   const sendPassAlerts = env.SEND_PASS_ALERTS === "1";
 
   const stateStore = clients.stateStore ?? createKvStateStore(env.MONITOR_STATE_KV);
@@ -136,32 +146,198 @@ export async function runMonitor({
     ),
   ];
   const checks = await runWithConcurrency(checkTasks, MAX_CONCURRENT_CHECKS);
-  const failures = checks.filter((item) => !item.pass);
+  const probeEchoTransportImpl = clients.probeEchoTransport || probeEchoTransport;
 
-  // Replay each failed Echo request on a brand-new connection. If the replay
-  // passes while the pooled fetch timed out, the failure was the connection,
-  // not the server.
-  const failedEchoChecks = failures.filter((check) =>
-    check.category === "https" && isEchoTarget(check.target));
-  const transportDiagnostics = await Promise.all(failedEchoChecks.map(async (failure) => {
-    const check = (baseline.httpsChecks ?? []).find((item) => item.name === failure.name) || {};
-    try {
-      return await (clients.probeEchoTransport || probeEchoTransport)({
-        timeoutMs: 8000,
-        url: failure.target,
-        method: failure.method,
-        headers: check.headers,
-        body: typeof check.body === "string" ? check.body : undefined,
-        expectedStatusMin: Number(check.expectedStatusMin ?? 200),
-        expectedStatusMax: Number(check.expectedStatusMax ?? 399),
-        probeId: failure.probeId ? `${failure.probeId}:replay` : null,
-      });
-    } catch (error) {
-      // Auxiliary evidence must never prevent the original incident alert.
-      return { target: failure.target, transport: "tls_socket", pass: false,
-        error: normalizeError(error) };
-    }
-  }));
+  // Replay each failed Echo HTTPS request and each timed-out TLS probe GET on
+  // a brand-new TLS socket. A Worker-to-AWS handshake stall whose fresh-socket
+  // replay passes is classified as transport-degraded (or verified live for TLS
+  // probes) rather than a user-facing outage.
+  const failedEchoEntries = checks
+    .map((check, index) => ({ check, index }))
+    .filter(({ check }) => check.category === "https" && !check.pass && isEchoTarget(check.target));
+
+  const timedOutTlsProbeEntries = checks
+    .map((check, index) => ({
+      check,
+      index,
+      config:
+        check.category === "tls"
+          ? (baseline.tlsChecks ?? []).find((item) => item.host === check.target) || null
+          : null,
+    }))
+    .filter(
+      ({ check, config }) =>
+        check.category === "tls" &&
+        !check.pass &&
+        isTimeoutReasons(check.reasons) &&
+        Boolean(config?.certificateProbeEndpoint) &&
+        isTrustedTlsProbe(config.host, config.certificateProbeEndpoint)
+    );
+
+  const replayTasks = [
+    ...failedEchoEntries.map(({ check: failure, index }) => async () => {
+      const checkConfig = (baseline.httpsChecks ?? []).find((item) => item.name === failure.name) || {};
+      let diagnostic;
+      try {
+        diagnostic = await probeEchoTransportImpl({
+          timeoutMs: 8000,
+          url: failure.target,
+          method: failure.method,
+          headers: checkConfig.headers,
+          body: typeof checkConfig.body === "string" ? checkConfig.body : undefined,
+          expectedStatusMin: Number(checkConfig.expectedStatusMin ?? 200),
+          expectedStatusMax: Number(checkConfig.expectedStatusMax ?? 399),
+          ...(Array.isArray(checkConfig.expectBodyIncludes) && checkConfig.expectBodyIncludes.length > 0
+            ? { expectBodyIncludes: checkConfig.expectBodyIncludes }
+            : {}),
+          probeId: failure.probeId ? `${failure.probeId}:replay` : null,
+        });
+      } catch (error) {
+        // Auxiliary evidence must never prevent the original incident alert.
+        diagnostic = {
+          target: failure.target,
+          transport: "tls_socket",
+          pass: false,
+          error: normalizeError(error),
+        };
+      }
+
+      if (diagnostic?.pass === true) {
+        checks[index] = {
+          ...failure,
+          status: TRANSPORT_DEGRADED_STATUS,
+        };
+      }
+
+      return stripDiagnosticBody(diagnostic);
+    }),
+    ...timedOutTlsProbeEntries.map(({ check: failure, index, config: checkConfig }) => async () => {
+      const probeUrl = buildTrustedTlsProbeUrl(checkConfig.host, checkConfig.certificateProbeEndpoint);
+      const replayStarted = Date.now();
+      let diagnostic;
+      try {
+        diagnostic = await probeEchoTransportImpl({
+          timeoutMs: 8000,
+          url: probeUrl,
+          method: "GET",
+          headers: { accept: "application/json", "cache-control": "no-cache" },
+          expectedStatusMin: 200,
+          expectedStatusMax: 200,
+          readBody: true,
+          maxBodyBytes: 16384,
+          probeId: `${probeRunId}:tls-${checkConfig.host}:replay`,
+        });
+      } catch (error) {
+        diagnostic = {
+          target: probeUrl,
+          transport: "tls_socket",
+          pass: false,
+          error: normalizeError(error),
+        };
+      }
+
+      if (diagnostic?.pass === true) {
+        try {
+          const cert = parseHttpsCertificatePayload({
+            text: typeof diagnostic.body === "string" ? diagnostic.body : "",
+            host: checkConfig.host,
+            nowDate,
+            source: "live-https-probe",
+          });
+          await writeCachedCertificate({
+            stateStore,
+            host: checkConfig.host,
+            certificate: cert,
+            nowDate,
+          });
+          const replayLatencyMs = Number.isFinite(diagnostic.latencyMs)
+            ? diagnostic.latencyMs
+            : Date.now() - replayStarted;
+          const evaluated = evaluateTlsCertificate({
+            check: checkConfig,
+            cert,
+            nowDate,
+            env,
+            latencyMs: (failure.latencyMs || 0) + replayLatencyMs,
+          });
+          if (evaluated.pass) {
+            evaluated.warnings = [
+              ...(evaluated.warnings || []),
+              "Initial certificate probe timed out; verified on fresh TLS socket replay.",
+            ];
+          }
+          checks[index] = evaluated;
+        } catch (parseError) {
+          // Probe responded 200 on the fresh socket but returned invalid/wrong-host
+          // metadata; treat this as a real certificate/observer failure.
+          checks[index] = {
+            ...failure,
+            pass: false,
+            reasons: [...failure.reasons, normalizeError(parseError)],
+          };
+        }
+      } else {
+        const cachedCertificate = await readTlsStaleCacheForFallback({
+          stateStore,
+          host: checkConfig.host,
+          nowDate,
+          env,
+        });
+        if (cachedCertificate) {
+          const minDaysRemaining = Number(
+            checkConfig.minDaysRemaining ?? baseline.minCertDaysRemaining ?? 21
+          );
+          const daysRemaining = daysUntil(cachedCertificate.notAfter, nowDate);
+          if (daysRemaining >= minDaysRemaining) {
+            const ageMinutes =
+              Number.isFinite(cachedCertificate.cacheAgeMs) && cachedCertificate.cacheAgeMs >= 0
+                ? Math.round(cachedCertificate.cacheAgeMs / 60000)
+                : null;
+            const ageText =
+              ageMinutes === null
+                ? "unknown age"
+                : `${ageMinutes} minute${ageMinutes === 1 ? "" : "s"} old`;
+            checks[index] = {
+              ...failure,
+              pass: false,
+              status: TRANSPORT_DEGRADED_STATUS,
+              source: "cached",
+              commonName: cachedCertificate.commonName,
+              issuer: cachedCertificate.issuer,
+              notAfter: cachedCertificate.notAfter,
+              daysRemaining,
+              warnings: [
+                ...(failure.warnings || []),
+                `Certificate probe timed out on primary fetch and fresh TLS socket replay failed; using cached certificate snapshot (${ageText}) from '${
+                  cachedCertificate.cachedFromSource || "unknown"
+                }' source (${daysRemaining} days remaining).`,
+              ],
+            };
+          } else {
+            checks[index] = {
+              ...failure,
+              pass: false,
+              source: "cached",
+              commonName: cachedCertificate.commonName,
+              issuer: cachedCertificate.issuer,
+              notAfter: cachedCertificate.notAfter,
+              daysRemaining,
+              reasons: [
+                ...failure.reasons,
+                `Cached certificate expires in ${daysRemaining} days (< ${minDaysRemaining}).`,
+              ],
+            };
+          }
+        }
+      }
+
+      return stripDiagnosticBody(diagnostic);
+    }),
+  ];
+
+  const transportDiagnostics = await runWithConcurrency(replayTasks, MAX_CONCURRENT_CHECKS);
+  const degradedChecks = checks.filter((item) => item.status === TRANSPORT_DEGRADED_STATUS);
+  const failures = checks.filter((item) => !item.pass && item.status !== TRANSPORT_DEGRADED_STATUS);
 
   if (forceAlert) {
     failures.push({
@@ -172,17 +348,19 @@ export async function runMonitor({
     });
   }
 
-  const status = failures.length > 0 ? "alert" : "pass";
   const alertPolicy = decideAlertPolicy({
-    status,
+    hasRealFailures: failures.length > 0,
+    hasTransportDegraded: degradedChecks.length > 0,
     previousState,
     nowDate,
     reminderIntervalMs,
     openAfterConsecutiveFailures,
+    openAfterConsecutiveTransportDegraded,
     forceAlert,
     sendPassAlerts,
     hasStateStore: Boolean(stateStore),
   });
+  const status = alertPolicy.status;
 
   const report = {
     monitor: env.MONITOR_NAME || "stage5-tools-monitor",
@@ -192,6 +370,7 @@ export async function runMonitor({
     failedChecks: failures.length,
     checks,
     failures,
+    degradedChecks,
     transportDiagnostics,
     notifications: [],
     alertPolicy,
@@ -224,10 +403,16 @@ export async function runMonitor({
   // recovery, using the existing bounded state write rather than another feed.
   const previousEchoEvidence = previousState?.echoFailureEvidence;
   const previousEchoAt = Date.parse(previousEchoEvidence?.capturedAt || "");
-  report.alertPolicy.nextState.echoFailureEvidence = failedEchoChecks.length > 0
+  const timedOutTlsTargets = new Set(timedOutTlsProbeEntries.map(({ check }) => check.target));
+  const hasEchoReplayEvidence = failedEchoEntries.length > 0 || timedOutTlsProbeEntries.length > 0;
+  report.alertPolicy.nextState.echoFailureEvidence = hasEchoReplayEvidence
     ? {
         capturedAt: startedAt,
-        checks: checks.filter((check) => check.target?.startsWith("https://api.echo.stage5.tools/")),
+        checks: checks.filter(
+          (check) =>
+            check.target?.startsWith("https://api.echo.stage5.tools/") ||
+            (check.category === "tls" && timedOutTlsTargets.has(check.target))
+        ),
         transportDiagnostics,
       }
     : Number.isFinite(previousEchoAt) && nowDate.getTime() - previousEchoAt < 7 * 86400000
@@ -344,19 +529,24 @@ async function runHttpsCheck({ check, fetchImpl, timeoutMs, probeId = null }) {
   }
 }
 
-// Separate transport evidence. It never turns a failed main check into a pass,
-// changes alert policy, or disables TLS certificate validation. The login
-// replay is the monitor's own empty POST, which the API rejects with 400.
+// Fresh-socket transport replay to api.echo.stage5.tools with full TLS
+// certificate validation. Used to distinguish Worker-to-AWS handshake stalls
+// from real server failures on Echo HTTPS checks and TLS probe GETs.
 export async function probeEchoTransport({
   timeoutMs = 8000, connect,
   url = `https://${ECHO_HOST}/healthz`, method = "GET", headers = {}, body,
   expectedStatusMin = 200, expectedStatusMax = 200, probeId = null,
+  readBody = false, maxBodyBytes = 65536, expectBodyIncludes = null,
 } = {}) {
   const started = Date.now();
   const target = new URL(url);
   if (target.hostname !== ECHO_HOST) throw new Error(`Transport probe is limited to ${ECHO_HOST}.`);
+  const shouldReadBody = Boolean(
+    readBody || (Array.isArray(expectBodyIncludes) && expectBodyIncludes.length > 0)
+  );
   const requestHeaders = {
     Host: ECHO_HOST, Connection: "close", "User-Agent": "stage5-monitor-diagnostic",
+    ...(shouldReadBody ? { "Accept-Encoding": "identity" } : {}),
     ...headers,
     ...(probeId ? { [PROBE_HEADER]: probeId } : {}),
     ...(typeof body === "string" ? { "Content-Length": String(new TextEncoder().encode(body).byteLength) } : {}),
@@ -390,7 +580,57 @@ export async function probeEchoTransport({
       if (settled) return;
       socket = open({ host: ECHO_HOST, port: 443,
         servername: ECHO_HOST, rejectUnauthorized: true });
-      let headers = "";
+      const headerChunks = [];
+      let headerBytes = 0;
+      let headersParsed = false;
+      let isChunked = false;
+      let contentLength = null;
+      const bodyChunks = [];
+      let bodyBytes = 0;
+      const completeWithBody = (bodyBuffer) => {
+        const bodyText = new TextDecoder().decode(bodyBuffer);
+        if (readBody) {
+          evidence.body = bodyText;
+        }
+        if (Array.isArray(expectBodyIncludes) && expectBodyIncludes.length > 0) {
+          const missing = expectBodyIncludes.filter((token) => !bodyText.includes(token));
+          if (missing.length > 0) {
+            evidence.phase = "response_body";
+            return finish(
+              resolve,
+              new Error(`HTTP body missing expected token(s): ${missing.join(", ")}.`)
+            );
+          }
+        }
+        evidence.phase = "complete";
+        finish(resolve);
+      };
+      const processBodyData = () => {
+        if (isChunked) {
+          if (bodyBytes > maxBodyBytes * 2 + 4096) {
+            return finish(resolve, new Error(`HTTP diagnostic body exceeds ${maxBodyBytes} byte limit`));
+          }
+          try {
+            const decoded = decodeChunkedBody(Buffer.concat(bodyChunks, bodyBytes), maxBodyBytes);
+            if (decoded.done) {
+              return completeWithBody(decoded.body);
+            }
+          } catch (error) {
+            return finish(resolve, error);
+          }
+          return;
+        }
+        if (contentLength !== null) {
+          if (bodyBytes >= contentLength) {
+            const fullBody = Buffer.concat(bodyChunks, bodyBytes).subarray(0, contentLength);
+            return completeWithBody(fullBody);
+          }
+          return;
+        }
+        if (bodyBytes > maxBodyBytes) {
+          return finish(resolve, new Error(`HTTP diagnostic body exceeds ${maxBodyBytes} byte limit`));
+        }
+      };
       socket.once("connect", () => {
         if (settled) return;
         evidence.tcpConnectMs = Date.now() - started;
@@ -408,21 +648,181 @@ export async function probeEchoTransport({
       });
       socket.on("data", (chunk) => {
         if (settled) return;
-        headers += chunk.toString("latin1");
-        if (headers.length > 16384) return finish(resolve, new Error("HTTP diagnostic headers too large"));
-        if (!headers.includes("\r\n\r\n")) return;
-        const match = /^HTTP\/1\.[01] (\d{3})(?: |\r)/.exec(headers);
-        if (!match) return finish(resolve, new Error("Invalid HTTP diagnostic response"));
-        evidence.statusCode = Number(match[1]);
-        evidence.headersMs = Date.now() - started;
-        evidence.phase = "complete";
-        finish(resolve);
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (!headersParsed) {
+          headerChunks.push(buf);
+          headerBytes += buf.length;
+          const combined = Buffer.concat(headerChunks, headerBytes);
+          const headerEnd = combined.indexOf("\r\n\r\n", 0, "latin1");
+          if (headerEnd === -1) {
+            if (headerBytes > 16384) {
+              return finish(resolve, new Error("HTTP diagnostic headers too large"));
+            }
+            return;
+          }
+          if (headerEnd > 16384) {
+            return finish(resolve, new Error("HTTP diagnostic headers too large"));
+          }
+          const parsed = parseHttpResponseHeaders(combined.subarray(0, headerEnd).toString("latin1"));
+          if (!parsed) return finish(resolve, new Error("Invalid HTTP diagnostic response"));
+          headersParsed = true;
+          evidence.statusCode = parsed.statusCode;
+          evidence.headersMs = Date.now() - started;
+          if (
+            !shouldReadBody ||
+            evidence.statusCode < expectedStatusMin ||
+            evidence.statusCode > expectedStatusMax
+          ) {
+            evidence.phase = "complete";
+            return finish(resolve);
+          }
+          evidence.phase = "response_body";
+          isChunked = String(parsed.headers["transfer-encoding"] || "")
+            .toLowerCase()
+            .split(",")
+            .some((token) => token.trim() === "chunked");
+          const rawContentLength = parsed.headers["content-length"];
+          if (!isChunked && rawContentLength !== undefined) {
+            const trimmedLength = rawContentLength.trim();
+            if (!/^\d+$/.test(trimmedLength)) {
+              return finish(resolve, new Error("Invalid HTTP Content-Length header"));
+            }
+            contentLength = Number(trimmedLength);
+            if (!Number.isSafeInteger(contentLength) || contentLength > maxBodyBytes) {
+              return finish(
+                resolve,
+                new Error(`HTTP diagnostic body exceeds ${maxBodyBytes} byte limit`)
+              );
+            }
+          }
+          const rest = combined.subarray(headerEnd + 4);
+          if (rest.length > 0) {
+            bodyChunks.push(rest);
+            bodyBytes += rest.length;
+          }
+          processBodyData();
+          return;
+        }
+        bodyChunks.push(buf);
+        bodyBytes += buf.length;
+        processBodyData();
       });
       socket.once("error", (error) => finish(resolve, error));
-      socket.once("end", () => finish(resolve, new Error("Connection ended before response headers")));
-      socket.once("close", () => finish(resolve, new Error("Connection closed before response headers")));
+      socket.once("end", () => {
+        if (settled) return;
+        if (!headersParsed) {
+          return finish(resolve, new Error("Connection ended before response headers"));
+        }
+        if (shouldReadBody && !isChunked && contentLength === null) {
+          return completeWithBody(Buffer.concat(bodyChunks, bodyBytes));
+        }
+        return finish(resolve, new Error("Connection ended before response body completed"));
+      });
+      socket.once("close", () => {
+        if (settled) return;
+        if (!headersParsed) {
+          return finish(resolve, new Error("Connection closed before response headers"));
+        }
+        return finish(resolve, new Error("Connection closed before response body completed"));
+      });
     })().catch((error) => finish(resolve, error));
   });
+}
+
+function parseHttpResponseHeaders(headerText) {
+  const lines = headerText.split("\r\n");
+  const statusLine = lines[0] || "";
+  const match = /^HTTP\/1\.[01] (\d{3})(?: |$)/.exec(statusLine);
+  if (!match) {
+    return null;
+  }
+  const headers = {};
+  for (let i = 1; i < lines.length; i += 1) {
+    const colonIndex = lines[i].indexOf(":");
+    if (colonIndex <= 0) continue;
+    const key = lines[i].slice(0, colonIndex).trim().toLowerCase();
+    const value = lines[i].slice(colonIndex + 1).trim();
+    headers[key] = headers[key] ? `${headers[key]}, ${value}` : value;
+  }
+  return { statusCode: Number(match[1]), headers };
+}
+
+function decodeChunkedBody(buffer, maxBodyBytes) {
+  const chunks = [];
+  let offset = 0;
+  let totalBytes = 0;
+  while (true) {
+    const lineEnd = buffer.indexOf("\r\n", offset, "latin1");
+    if (lineEnd === -1) {
+      return { done: false };
+    }
+    const sizeLine = buffer.subarray(offset, lineEnd).toString("latin1").split(";")[0].trim();
+    if (!/^[0-9a-fA-F]+$/.test(sizeLine)) {
+      throw new Error("Invalid HTTP chunk size");
+    }
+    const chunkSize = Number.parseInt(sizeLine, 16);
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 0) {
+      throw new Error("Invalid HTTP chunk size");
+    }
+    offset = lineEnd + 2;
+    if (chunkSize === 0) {
+      if (buffer.length < offset + 2) {
+        return { done: false };
+      }
+      if (buffer[offset] === 0x0d && buffer[offset + 1] === 0x0a) {
+        return { done: true, body: Buffer.concat(chunks, totalBytes) };
+      }
+      const trailerEnd = buffer.indexOf("\r\n\r\n", offset, "latin1");
+      if (trailerEnd === -1) {
+        return { done: false };
+      }
+      return { done: true, body: Buffer.concat(chunks, totalBytes) };
+    }
+    totalBytes += chunkSize;
+    if (totalBytes > maxBodyBytes) {
+      throw new Error(`HTTP diagnostic body exceeds ${maxBodyBytes} byte limit`);
+    }
+    if (buffer.length < offset + chunkSize + 2) {
+      return { done: false };
+    }
+    if (buffer[offset + chunkSize] !== 0x0d || buffer[offset + chunkSize + 1] !== 0x0a) {
+      throw new Error("Invalid HTTP chunk terminator");
+    }
+    chunks.push(buffer.subarray(offset, offset + chunkSize));
+    offset += chunkSize + 2;
+  }
+}
+
+function stripDiagnosticBody(diagnostic) {
+  if (!diagnostic || typeof diagnostic !== "object" || !("body" in diagnostic)) {
+    return diagnostic;
+  }
+  const { body: _ignoredBody, ...rest } = diagnostic;
+  return rest;
+}
+
+function isTimeoutReasons(reasons) {
+  return Array.isArray(reasons) && reasons.some((reason) => /timeout|timed out/i.test(String(reason)));
+}
+
+function isTrustedTlsProbe(host, certificateProbeEndpoint) {
+  if (!TRUSTED_TLS_PROBE_HOSTS.includes(host)) {
+    return false;
+  }
+  try {
+    return new URL(certificateProbeEndpoint).href === TRUSTED_TLS_PROBE_ENDPOINT;
+  } catch {
+    return false;
+  }
+}
+
+function buildTrustedTlsProbeUrl(host, certificateProbeEndpoint) {
+  if (!isTrustedTlsProbe(host, certificateProbeEndpoint)) {
+    throw new Error("Unsupported certificate probe endpoint or host.");
+  }
+  const url = new URL(certificateProbeEndpoint);
+  url.searchParams.set("host", host);
+  return url.href;
 }
 
 async function runWithConcurrency(tasks, concurrency) {
@@ -460,79 +860,13 @@ async function runTlsCheck({ check, getCertificate, timeoutMs, nowDate, env }) {
       certificateProbeEndpoint: check.certificateProbeEndpoint,
     });
 
-    const reasons = [];
-    const warnings = [];
-    const minDaysRemaining = Number(check.minDaysRemaining ?? 21);
-    const daysRemaining = daysUntil(cert.notAfter, nowDate);
-
-    if (cert.source === "cached") {
-      const ageMinutes =
-        Number.isFinite(cert.cacheAgeMs) && cert.cacheAgeMs >= 0
-          ? Math.round(cert.cacheAgeMs / 60000)
-          : null;
-      const ageText =
-        ageMinutes === null ? "unknown age" : `${ageMinutes} minute${ageMinutes === 1 ? "" : "s"} old`;
-      warnings.push(
-        `Using ${cert.stale ? "stale " : ""}cached certificate snapshot (${ageText}) from '${
-          cert.cachedFromSource || "unknown"
-        }' source because fresh certificate retrieval was unavailable or deferred this run.`
-      );
-    }
-
-    if (daysRemaining < minDaysRemaining) {
-      reasons.push(`Certificate expires in ${daysRemaining} days (< ${minDaysRemaining}).`);
-    }
-
-    const canCheckIdentityDrift =
-      cert.source === "live-tls-socket" || cert.source === "live-https-endpoint" ||
-      cert.source === "live-https-probe" ||
-      env.ALLOW_NONLIVE_TLS_IDENTITY_CHECK === "1";
-    if (!canCheckIdentityDrift) {
-      warnings.push(
-        `Skipped CN/issuer drift check because cert source is '${cert.source || "unknown"}' (not live socket).`
-      );
-      if (cert.fallbackReason) {
-        warnings.push(`Live TLS source unavailable: ${cert.fallbackReason}`);
-      }
-    } else {
-      if (
-        Array.isArray(check.expectedCommonNames) &&
-        check.expectedCommonNames.length > 0 &&
-        !check.expectedCommonNames.includes(cert.commonName)
-      ) {
-        reasons.push(
-          `Certificate CN changed: got '${cert.commonName}', expected one of [${check.expectedCommonNames.join(
-            ", "
-          )}].`
-        );
-      }
-
-      if (
-        Array.isArray(check.expectedIssuerContainsAny) &&
-        check.expectedIssuerContainsAny.length > 0 &&
-        !check.expectedIssuerContainsAny.some((token) => cert.issuer.includes(token))
-      ) {
-        reasons.push(
-          `Certificate issuer changed: got '${cert.issuer}', expected to include one of [${check.expectedIssuerContainsAny.join(
-            ", "
-          )}].`
-        );
-      }
-    }
-
-    return {
-      category: "tls",
-      target: check.host,
-      pass: reasons.length === 0,
-      source: cert.source || "unknown",
-      commonName: cert.commonName,
-      issuer: cert.issuer,
-      notAfter: cert.notAfter,
-      daysRemaining,
+    return evaluateTlsCertificate({
+      check,
+      cert,
+      nowDate,
+      env,
       latencyMs: Date.now() - started,
-      warnings,
-      reasons,
-    };
+    });
   } catch (error) {
     return {
       category: "tls",
@@ -542,6 +876,82 @@ async function runTlsCheck({ check, getCertificate, timeoutMs, nowDate, env }) {
       reasons: [normalizeError(error)],
     };
   }
+}
+
+function evaluateTlsCertificate({ check, cert, nowDate, env, latencyMs }) {
+  const reasons = [];
+  const warnings = [];
+  const minDaysRemaining = Number(check.minDaysRemaining ?? 21);
+  const daysRemaining = daysUntil(cert.notAfter, nowDate);
+
+  if (cert.source === "cached") {
+    const ageMinutes =
+      Number.isFinite(cert.cacheAgeMs) && cert.cacheAgeMs >= 0
+        ? Math.round(cert.cacheAgeMs / 60000)
+        : null;
+    const ageText =
+      ageMinutes === null ? "unknown age" : `${ageMinutes} minute${ageMinutes === 1 ? "" : "s"} old`;
+    warnings.push(
+      `Using ${cert.stale ? "stale " : ""}cached certificate snapshot (${ageText}) from '${
+        cert.cachedFromSource || "unknown"
+      }' source because fresh certificate retrieval was unavailable or deferred this run.`
+    );
+  }
+
+  if (daysRemaining < minDaysRemaining) {
+    reasons.push(`Certificate expires in ${daysRemaining} days (< ${minDaysRemaining}).`);
+  }
+
+  const canCheckIdentityDrift =
+    cert.source === "live-tls-socket" || cert.source === "live-https-endpoint" ||
+    cert.source === "live-https-probe" ||
+    env.ALLOW_NONLIVE_TLS_IDENTITY_CHECK === "1";
+  if (!canCheckIdentityDrift) {
+    warnings.push(
+      `Skipped CN/issuer drift check because cert source is '${cert.source || "unknown"}' (not live socket).`
+    );
+    if (cert.fallbackReason) {
+      warnings.push(`Live TLS source unavailable: ${cert.fallbackReason}`);
+    }
+  } else {
+    if (
+      Array.isArray(check.expectedCommonNames) &&
+      check.expectedCommonNames.length > 0 &&
+      !check.expectedCommonNames.includes(cert.commonName)
+    ) {
+      reasons.push(
+        `Certificate CN changed: got '${cert.commonName}', expected one of [${check.expectedCommonNames.join(
+          ", "
+        )}].`
+      );
+    }
+
+    if (
+      Array.isArray(check.expectedIssuerContainsAny) &&
+      check.expectedIssuerContainsAny.length > 0 &&
+      !check.expectedIssuerContainsAny.some((token) => cert.issuer.includes(token))
+    ) {
+      reasons.push(
+        `Certificate issuer changed: got '${cert.issuer}', expected to include one of [${check.expectedIssuerContainsAny.join(
+          ", "
+        )}].`
+      );
+    }
+  }
+
+  return {
+    category: "tls",
+    target: check.host,
+    pass: reasons.length === 0,
+    source: cert.source || "unknown",
+    commonName: cert.commonName,
+    issuer: cert.issuer,
+    notAfter: cert.notAfter,
+    daysRemaining,
+    latencyMs,
+    warnings,
+    reasons,
+  };
 }
 
 async function runDnsCheck({
@@ -687,11 +1097,13 @@ function resolveCidrRequirement({ check, cloudflareIpv4Context, requireLiveCloud
 }
 
 function decideAlertPolicy({
-  status,
+  hasRealFailures,
+  hasTransportDegraded,
   previousState,
   nowDate,
   reminderIntervalMs,
   openAfterConsecutiveFailures,
+  openAfterConsecutiveTransportDegraded = TRANSPORT_DEGRADED_OPEN_AFTER_DEFAULT,
   forceAlert,
   sendPassAlerts,
   hasStateStore,
@@ -700,11 +1112,31 @@ function decideAlertPolicy({
   const previousStatus = previousState?.status || "unknown";
   const previousConsecutiveFailures =
     previousStatus === "alert" ? Number(previousState?.consecutiveFailures || 0) : 0;
-  const currentConsecutiveFailures = status === "alert" ? previousConsecutiveFailures + 1 : 0;
+  const currentConsecutiveFailures = hasRealFailures ? previousConsecutiveFailures + 1 : 0;
+  const previousConsecutiveTransportDegraded = Number(
+    previousState?.consecutiveTransportDegraded || 0
+  );
+  const currentConsecutiveTransportDegraded = hasTransportDegraded
+    ? previousConsecutiveTransportDegraded + 1
+    : 0;
+  const transportDegradedPersistent =
+    !hasRealFailures &&
+    hasTransportDegraded &&
+    currentConsecutiveTransportDegraded >= openAfterConsecutiveTransportDegraded;
+  const status = hasRealFailures || transportDegradedPersistent ? "alert" : "pass";
   const previousIncidentOpened = Boolean(
     previousState?.incidentOpened ??
       (previousStatus === "alert" && String(previousState?.lastIncidentOpenedAt || "").trim())
   );
+  const previousIncidentKind = previousState?.incidentKind || null;
+  const incidentKind =
+    status === "alert"
+      ? transportDegradedPersistent
+        ? TRANSPORT_DEGRADED_STATUS
+        : "failure"
+      : previousIncidentOpened
+        ? previousIncidentKind
+        : null;
   const lastAlertAtMs = parseDate(previousState?.lastAlertAt);
   let shouldNotify = false;
   let reason = "pass-suppressed";
@@ -715,7 +1147,12 @@ function decideAlertPolicy({
       reason = "forced-alert";
     } else if (!hasStateStore) {
       shouldNotify = true;
-      reason = "alert-no-kv-dedupe-disabled";
+      reason = transportDegradedPersistent
+        ? "transport-degraded-incident-opened"
+        : "alert-no-kv-dedupe-disabled";
+    } else if (!previousIncidentOpened && transportDegradedPersistent) {
+      shouldNotify = true;
+      reason = "transport-degraded-incident-opened";
     } else if (!previousIncidentOpened && currentConsecutiveFailures >= openAfterConsecutiveFailures) {
       shouldNotify = true;
       reason = "incident-opened";
@@ -754,7 +1191,9 @@ function decideAlertPolicy({
     lastIncidentRecoveredAt: previousState?.lastIncidentRecoveredAt || null,
     lastReminderAt: previousState?.lastReminderAt || null,
     consecutiveFailures: currentConsecutiveFailures,
+    consecutiveTransportDegraded: currentConsecutiveTransportDegraded,
     incidentOpened: previousIncidentOpened,
+    incidentKind: previousIncidentOpened ? previousIncidentKind : null,
     lastPolicyReason: reason,
   };
 
@@ -762,6 +1201,10 @@ function decideAlertPolicy({
     status,
     shouldNotify,
     reason,
+    incidentKind,
+    transportDegradedPersistent,
+    consecutiveTransportDegraded: currentConsecutiveTransportDegraded,
+    openAfterConsecutiveTransportDegraded,
     previousStatus,
     previousIncidentOpened,
     reminderIntervalMs,
@@ -820,17 +1263,20 @@ function applySuccessfulNotificationStateUpdate({ nextState, alertPolicy, nowIso
 
   if (
     (alertPolicy.reason === "incident-opened" ||
+      alertPolicy.reason === "transport-degraded-incident-opened" ||
       alertPolicy.reason === "forced-alert" ||
       alertPolicy.reason === "alert-no-kv-dedupe-disabled") &&
     nextState.status === "alert" &&
     !alertPolicy.previousIncidentOpened
   ) {
     nextState.incidentOpened = true;
+    nextState.incidentKind = alertPolicy.incidentKind || "failure";
     nextState.lastIncidentOpenedAt = nowIso;
   }
 
   if (alertPolicy.reason === "incident-recovered" && alertPolicy.previousIncidentOpened) {
     nextState.incidentOpened = false;
+    nextState.incidentKind = null;
     nextState.lastIncidentRecoveredAt = nowIso;
   }
 }
@@ -868,24 +1314,45 @@ async function dispatchAlerts({ env, payload, sendWebhook, sendEmail, timeoutMs 
 }
 
 function buildAlertPayload(report) {
-  return {
+  const payload = {
     monitor: report.monitor,
     status: report.status,
     alertPolicy: report.alertPolicy,
     generatedAt: report.generatedAt,
     failedChecks: report.failedChecks,
     totalChecks: report.totalChecks,
-    failures: report.failures.map((failure) => ({
-      category: failure.category,
-      target: failure.target,
-      name: failure.name,
-      method: failure.method,
-      statusCode: failure.statusCode,
-      latencyMs: failure.latencyMs,
-      reasons: failure.reasons,
-    })),
+    failures: report.failures.map(summarizeAlertCheck),
+    degradedChecks: (report.degradedChecks ?? []).map(summarizeAlertCheck),
     text: buildPlainAlertText(report),
   };
+  payload.subject = buildAlertSubject(payload);
+  return payload;
+}
+
+function summarizeAlertCheck(check) {
+  return {
+    category: check.category,
+    target: check.target,
+    name: check.name,
+    method: check.method,
+    status: check.status,
+    statusCode: check.statusCode,
+    latencyMs: check.latencyMs,
+    reasons: check.reasons,
+  };
+}
+
+function buildAlertSubject(payload) {
+  const statusReason = payload.alertPolicy?.reason || payload.status;
+  const subjectPrefix = payload.status === "alert" ? "ALERT" : "PASS";
+  if (
+    payload.status === "alert" &&
+    (payload.alertPolicy?.transportDegradedPersistent ||
+      payload.alertPolicy?.incidentKind === TRANSPORT_DEGRADED_STATUS)
+  ) {
+    return `[${payload.monitor}] ${subjectPrefix} (${statusReason}): ${TRANSPORT_DEGRADED_SUBJECT_DETAIL}`;
+  }
+  return `[${payload.monitor}] ${subjectPrefix} (${statusReason})`;
 }
 
 function buildPlainAlertText(report) {
@@ -895,15 +1362,28 @@ function buildPlainAlertText(report) {
     return `[${report.monitor}] PASS - ${report.totalChecks} checks succeeded at ${report.generatedAt}.${policyReason}`;
   }
 
-  const failureLines = report.failures
-    .map((failure) => {
-      const joined = Array.isArray(failure.reasons) ? failure.reasons.join(" | ") : "Unknown failure";
-      const name = failure.name ? `${failure.name}: ` : "";
-      const method = failure.method ? `${failure.method} ` : "";
-      const latency = Number.isFinite(failure.latencyMs) ? ` (${failure.latencyMs} ms)` : "";
-      return `- ${failure.category}:${name}${method}${failure.target}${latency} -> ${joined}`;
-    })
-    .join("\n");
+  const formatLine = (item) => {
+    const joined = Array.isArray(item.reasons) ? item.reasons.join(" | ") : "Unknown failure";
+    const name = item.name ? `${item.name}: ` : "";
+    const method = item.method ? `${item.method} ` : "";
+    const latency = Number.isFinite(item.latencyMs) ? ` (${item.latencyMs} ms)` : "";
+    const statusTag =
+      item.status === TRANSPORT_DEGRADED_STATUS ? ` [${TRANSPORT_DEGRADED_STATUS}]` : "";
+    return `- ${item.category}:${name}${method}${item.target}${latency}${statusTag} -> ${joined}`;
+  };
+
+  if (
+    report.failures.length === 0 &&
+    Array.isArray(report.degradedChecks) &&
+    report.degradedChecks.length > 0 &&
+    report.alertPolicy?.transportDegradedPersistent
+  ) {
+    const degradedLines = report.degradedChecks.map(formatLine).join("\n");
+    const consecutive = report.alertPolicy.consecutiveTransportDegraded;
+    return `[${report.monitor}] ALERT - ${TRANSPORT_DEGRADED_SUBJECT_DETAIL} (${consecutive} consecutive runs, ${report.degradedChecks.length}/${report.totalChecks} checks ${TRANSPORT_DEGRADED_STATUS}) at ${report.generatedAt}.${policyReason}\n${degradedLines}`;
+  }
+
+  const failureLines = report.failures.map(formatLine).join("\n");
 
   return `[${report.monitor}] ALERT - ${report.failedChecks}/${report.totalChecks} checks failed at ${report.generatedAt}.${policyReason}\n${failureLines}`;
 }
@@ -1162,18 +1642,18 @@ function cachedCertificateFallback({ cachedCertificate, errors }) {
 async function getCertificateViaHttpsEndpoint({
   host, certificateEndpoint, certificateProbeEndpoint, fetchImpl, timeoutMs, nowDate,
 }) {
-  const url = new URL(certificateProbeEndpoint || certificateEndpoint);
+  let requestUrl;
   if (certificateProbeEndpoint) {
     // Trust only our fixed-host TLS observer. Do not loosen the same-host
     // contract of endpoints that report their own incoming connection.
-    if (!["stage5.tools", "www.stage5.tools", "api.echo.stage5.tools"].includes(host) ||
-        url.href !== "https://api.echo.stage5.tools/healthz/tls/probe") {
-      throw new Error("Unsupported certificate probe endpoint or host.");
+    requestUrl = buildTrustedTlsProbeUrl(host, certificateProbeEndpoint);
+  } else {
+    const url = new URL(certificateEndpoint);
+    if (url.protocol !== "https:" || url.hostname !== host || url.port ||
+        url.username || url.password || url.hash) {
+      throw new Error("Certificate endpoint must use the checked host over HTTPS.");
     }
-    url.searchParams.set("host", host);
-  } else if (url.protocol !== "https:" || url.hostname !== host || url.port ||
-      url.username || url.password || url.hash) {
-    throw new Error("Certificate endpoint must use the checked host over HTTPS.");
+    requestUrl = url.href;
   }
   const controller = new AbortController();
   let response;
@@ -1192,7 +1672,7 @@ async function getCertificateViaHttpsEndpoint({
   });
   try {
     return await Promise.race([deadline, (async () => {
-      response = await fetchImpl(url.href, {
+      response = await fetchImpl(requestUrl, {
         // Workers supports manual/follow; reject every redirect below.
         method: "GET", redirect: "manual", signal: controller.signal,
         headers: { accept: "application/json", "cache-control": "no-cache" },
@@ -1216,29 +1696,77 @@ async function getCertificateViaHttpsEndpoint({
         if (bytes > 16384) throw new Error("Certificate endpoint body exceeds 16 KiB limit");
         text += decoder.decode(chunk.value, { stream: true });
       }
-      const payload = JSON.parse(text + decoder.decode());
-      const observedAt = Date.parse(payload.observedAt);
-      if (payload.host !== host || !Number.isFinite(observedAt) ||
-          Math.abs(nowDate.getTime() - observedAt) > 120000 ||
-          typeof payload.commonName !== "string" || !payload.commonName.trim() ||
-          typeof payload.issuer !== "string" || !payload.issuer.trim() ||
-          typeof payload.notAfter !== "string" || !Number.isFinite(Date.parse(payload.notAfter)) ||
-          typeof payload.fingerprint256 !== "string" ||
-          !/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/i.test(payload.fingerprint256)) {
-        throw new Error("Certificate endpoint returned invalid or stale connection metadata.");
-      }
-      return {
+      return parseHttpsCertificatePayload({
+        text: text + decoder.decode(),
+        host,
+        nowDate,
         source: certificateProbeEndpoint ? "live-https-probe" : "live-https-endpoint",
-        commonName: payload.commonName,
-        issuer: payload.issuer, notAfter: new Date(payload.notAfter).toISOString(),
-        fingerprint256: payload.fingerprint256, observedAt: payload.observedAt,
-      };
+      });
     })()]);
   } finally {
     clearTimeout(timer);
     releaseBody();
     controller.abort();
   }
+}
+
+function parseHttpsCertificatePayload({ text, host, nowDate, source }) {
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error("Certificate endpoint returned invalid or stale connection metadata.");
+  }
+  const observedAt = Date.parse(payload?.observedAt);
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    payload.host !== host ||
+    !Number.isFinite(observedAt) ||
+    Math.abs(nowDate.getTime() - observedAt) > 120000 ||
+    typeof payload.commonName !== "string" ||
+    !payload.commonName.trim() ||
+    typeof payload.issuer !== "string" ||
+    !payload.issuer.trim() ||
+    typeof payload.notAfter !== "string" ||
+    !Number.isFinite(Date.parse(payload.notAfter)) ||
+    typeof payload.fingerprint256 !== "string" ||
+    !/^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/i.test(payload.fingerprint256)
+  ) {
+    throw new Error("Certificate endpoint returned invalid or stale connection metadata.");
+  }
+  return {
+    source,
+    commonName: payload.commonName,
+    issuer: payload.issuer,
+    notAfter: new Date(payload.notAfter).toISOString(),
+    fingerprint256: payload.fingerprint256,
+    observedAt: payload.observedAt,
+  };
+}
+
+async function readTlsStaleCacheForFallback({ stateStore, host, nowDate, env = {} }) {
+  const certCacheMaxAgeMs = parseNonNegativeInt(
+    env.TLS_CERT_CACHE_MAX_AGE_MS,
+    TLS_CERT_CACHE_DEFAULT_MAX_AGE_MS
+  );
+  const certStaleCacheMaxAgeMs =
+    certCacheMaxAgeMs < 1
+      ? 0
+      : parseNonNegativeInt(
+          env.TLS_CERT_STALE_CACHE_MAX_AGE_MS,
+          TLS_CERT_STALE_CACHE_DEFAULT_MAX_AGE_MS
+        );
+  if (certStaleCacheMaxAgeMs < 1) {
+    return null;
+  }
+  return readCachedCertificate({
+    stateStore,
+    host,
+    nowDate,
+    maxAgeMs: certStaleCacheMaxAgeMs,
+    staleAfterMs: certCacheMaxAgeMs,
+  });
 }
 
 async function getCertificateViaCrtSh({ host, fetchImpl, timeoutMs, nowDate }) {
@@ -1406,9 +1934,7 @@ export async function defaultSendEmail({ env, payload, fetchImpl, timeoutMs }) {
     throw new Error("No sender configured. Set ALERT_EMAIL_FROM or ECHO_EMAIL_SENDER or EMAIL_SENDER.");
   }
 
-  const statusReason = payload.alertPolicy?.reason || payload.status;
-  const subjectPrefix = payload.status === "alert" ? "ALERT" : "PASS";
-  const subject = `[${payload.monitor}] ${subjectPrefix} (${statusReason})`;
+  const subject = payload.subject || buildAlertSubject(payload);
 
   if (env.SENDGRID_API_KEY) {
     const response = await fetchWithTimeout(
