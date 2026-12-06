@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { AllDownloadButtons } from "../../components/AllDownloadButtons";
+import { BookmarkletCard } from "../../components/BookmarkletCard";
 import { HeroDownloadActions } from "../../components/HeroDownloadActions";
 import { GitHubRepositoryLink } from "../../components/GitHubRepositoryLink";
 import { HomeIntentLinks } from "../../components/HomeIntentLinks";
@@ -590,6 +591,8 @@ export default async function Home({
           <p className="m-0 text-sm text-[#8C8796]">{soul.closingNote}</p>
         </div>
       </section>
+
+      <BookmarkletCard locale={locale} variant="home" />
 
       <SiteFooter locale={locale} />
     </main>

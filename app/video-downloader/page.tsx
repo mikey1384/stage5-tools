@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
 import { FeatureDownloadCta } from "../../components/FeatureDownloadCta";
+import { BookmarkletCard } from "../../components/BookmarkletCard";
 import { HeroDownloadActions } from "../../components/HeroDownloadActions";
 import { SiteFooter } from "../../components/SiteFooter";
 import { SiteNav } from "../../components/SiteNav";
@@ -1032,6 +1033,8 @@ export default async function VideoDownloaderPage({
           </p>
           <FeatureDownloadCta locale={locale} note={t("videoDownloaderFreeNote", locale)} align="center" className="mt-8" />
         </section>
+
+        <BookmarkletCard locale={locale} variant="downloader" />
       </div>
 
       <SiteFooter locale={locale} />

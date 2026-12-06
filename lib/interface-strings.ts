@@ -22,6 +22,15 @@ export const interfaceStrings = {
     navDownload: "Download",
     navEcho: "Echo",
     navWatch: "Watch",
+    bookmarkletEyebrow: "1-click browser button",
+    bookmarkletTitle: "Send any video page straight to Translator",
+    bookmarkletBody:
+      "Drag this button to your bookmarks bar. Click it while watching a video to open that link in Translator with one click.",
+    bookmarkletButtonLabel: "Open in Translator",
+    bookmarkletCopyLabel: "Copy bookmarklet",
+    bookmarkletCopiedLabel: "Copied",
+    bookmarkletClickHint:
+      "Drag this button to your bookmarks bar, or copy the link.",
   },
   ko: {
     download: "Mac용 다운로드",
@@ -43,6 +52,15 @@ export const interfaceStrings = {
     navDownload: "다운로드",
     navEcho: "Echo",
     navWatch: "보기",
+    bookmarkletEyebrow: "원클릭 브라우저 버튼",
+    bookmarkletTitle: "보고 있는 영상을 Translator로 바로 보내세요",
+    bookmarkletBody:
+      "이 버튼을 북마크 바에 끌어다 놓으세요. 영상을 보다가 클릭하면 해당 링크가 Translator에서 바로 열립니다.",
+    bookmarkletButtonLabel: "Translator에서 열기",
+    bookmarkletCopyLabel: "북마클릿 복사",
+    bookmarkletCopiedLabel: "복사됨",
+    bookmarkletClickHint:
+      "이 버튼을 북마크 바에 끌어다 놓거나 링크를 복사하세요.",
   },
   es: {
     download: "Descargar para Mac",
@@ -64,6 +82,15 @@ export const interfaceStrings = {
     navDownload: "Descargar",
     navEcho: "Echo",
     navWatch: "Watch",
+    bookmarkletEyebrow: "Botón de 1 clic para el navegador",
+    bookmarkletTitle: "Envía cualquier página de video directo a Translator",
+    bookmarkletBody:
+      "Arrastra este botón a tu barra de marcadores. Haz clic mientras ves un video para abrir ese enlace en Translator en un clic.",
+    bookmarkletButtonLabel: "Abrir en Translator",
+    bookmarkletCopyLabel: "Copiar marcador",
+    bookmarkletCopiedLabel: "Copiado",
+    bookmarkletClickHint:
+      "Arrastra este botón a tu barra de marcadores o copia el enlace.",
   },
   ja: {
     download: "Mac 版をダウンロード",
@@ -85,6 +112,15 @@ export const interfaceStrings = {
     navDownload: "ダウンロード",
     navEcho: "Echo",
     navWatch: "Watch",
+    bookmarkletEyebrow: "ワンクリック・ブラウザボタン",
+    bookmarkletTitle: "見ている動画ページをそのまま Translator へ",
+    bookmarkletBody:
+      "このボタンをブックマークバーにドラッグしてください。動画を見ながらクリックするだけで、そのリンクを Translator で開けます。",
+    bookmarkletButtonLabel: "Translator で開く",
+    bookmarkletCopyLabel: "ブックマークレットをコピー",
+    bookmarkletCopiedLabel: "コピーしました",
+    bookmarkletClickHint:
+      "このボタンをブックマークバーにドラッグするか、リンクをコピーしてください。",
   },
   zh: {
     download: "下载 Mac 版",
@@ -106,6 +142,14 @@ export const interfaceStrings = {
     navDownload: "下载",
     navEcho: "Echo",
     navWatch: "观看",
+    bookmarkletEyebrow: "浏览器一键按钮",
+    bookmarkletTitle: "将任意视频页面一键发送到 Translator",
+    bookmarkletBody:
+      "将此按钮拖到书签栏。观看视频时点击它，即可一键在 Translator 中打开该链接。",
+    bookmarkletButtonLabel: "在 Translator 中打开",
+    bookmarkletCopyLabel: "复制小书签",
+    bookmarkletCopiedLabel: "已复制",
+    bookmarkletClickHint: "请将此按钮拖到书签栏，或复制该链接。",
   },
   fr: {
     download: "Télécharger pour Mac",
@@ -127,6 +171,15 @@ export const interfaceStrings = {
     navDownload: "Télécharger",
     navEcho: "Echo",
     navWatch: "Watch",
+    bookmarkletEyebrow: "Bouton navigateur en 1 clic",
+    bookmarkletTitle: "Envoyez toute page vidéo directement vers Translator",
+    bookmarkletBody:
+      "Glissez ce bouton dans votre barre de favoris. Cliquez dessus pendant une vidéo pour ouvrir son lien dans Translator en un clic.",
+    bookmarkletButtonLabel: "Ouvrir dans Translator",
+    bookmarkletCopyLabel: "Copier le bookmarklet",
+    bookmarkletCopiedLabel: "Copié",
+    bookmarkletClickHint:
+      "Glissez ce bouton dans votre barre de favoris ou copiez le lien.",
   },
   de: {
     download: "Für Mac herunterladen",
@@ -148,6 +201,15 @@ export const interfaceStrings = {
     navDownload: "Download",
     navEcho: "Echo",
     navWatch: "Watch",
+    bookmarkletEyebrow: "1-Klick-Browser-Button",
+    bookmarkletTitle: "Jede Videoseite direkt an Translator senden",
+    bookmarkletBody:
+      "Ziehe diesen Button in deine Lesezeichenleiste. Ein Klick beim Videoschauen öffnet den Link direkt in Translator.",
+    bookmarkletButtonLabel: "In Translator öffnen",
+    bookmarkletCopyLabel: "Bookmarklet kopieren",
+    bookmarkletCopiedLabel: "Kopiert",
+    bookmarkletClickHint:
+      "Ziehe diesen Button in deine Lesezeichenleiste oder kopiere den Link.",
   },
   pt: {
     download: "Baixar para Mac",
@@ -169,6 +231,15 @@ export const interfaceStrings = {
     navDownload: "Baixar",
     navEcho: "Echo",
     navWatch: "Assistir",
+    bookmarkletEyebrow: "Botão de 1 clique no navegador",
+    bookmarkletTitle: "Envie qualquer página de vídeo direto para o Translator",
+    bookmarkletBody:
+      "Arraste este botão para sua barra de favoritos. Clique enquanto assiste a um vídeo para abrir o link no Translator em um clique.",
+    bookmarkletButtonLabel: "Abrir no Translator",
+    bookmarkletCopyLabel: "Copiar bookmarklet",
+    bookmarkletCopiedLabel: "Copiado",
+    bookmarkletClickHint:
+      "Arraste este botão para sua barra de favoritos ou copie o link.",
   },
   vi: {
     download: "Tải về cho Mac",
@@ -190,6 +261,15 @@ export const interfaceStrings = {
     navDownload: "Tải về",
     navEcho: "Echo",
     navWatch: "Xem",
+    bookmarkletEyebrow: "Nút trình duyệt 1 chạm",
+    bookmarkletTitle: "Gửi ngay bất kỳ trang video nào sang Translator",
+    bookmarkletBody:
+      "Kéo nút này lên thanh dấu trang. Nhấp vào khi đang xem video để mở liên kết đó trong Translator chỉ với một lần nhấp.",
+    bookmarkletButtonLabel: "Mở trong Translator",
+    bookmarkletCopyLabel: "Sao chép bookmarklet",
+    bookmarkletCopiedLabel: "Đã sao chép",
+    bookmarkletClickHint:
+      "Kéo nút này lên thanh dấu trang hoặc sao chép liên kết.",
   },
 } as const;
 
